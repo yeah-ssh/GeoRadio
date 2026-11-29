@@ -260,7 +260,10 @@ def dist(m: float, lang: str) -> str:
     if m < 950:
         n = int(round(m / 50.0) * 50) or 50
         return w("metres", lang).format(n=n)
-    return w("km", lang).format(n=f"{m / 1000:.1f}".rstrip("0").rstrip("."))
+    n = f"{m / 1000:.1f}".rstrip("0").rstrip(".")
+    if n == "1" and lang == "en":
+        return "1 kilometre"
+    return w("km", lang).format(n=n)
 
 
 def part_of_day(hour: int) -> str:
@@ -332,6 +335,13 @@ S.update({
         "kn": "{dist} ಮುಂದೆ {side} ಕಡೆ {name} ಇದೆ. ಹತ್ತಿರ ಬಂದಾಗ ನೆನಪಿಸಲಾ, ಅಥವಾ ಬೇರೆ ಜಾಗ ಹೇಳಲಾ?",
         "ta": "{dist} முன்னால {side} பக்கம் {name} இருக்கு. பக்கத்துல வந்ததும் ஞாபகப்படுத்தட்டுமா, இல்ல வேற இடம் சொல்லட்டுமா?",
     },
+    "company_options": {
+        "en": "There are {n} companies along the way: {list}. Which one should I tell you about?",
+        "hi": "रास्ते में {n} कंपनियाँ हैं: {list}। किसके बारे में बताऊँ?",
+        "kn": "ದಾರಿಯಲ್ಲಿ {n} ಕಂಪನಿಗಳಿವೆ: {list}. ಯಾವುದರ ಬಗ್ಗೆ ಹೇಳಲಿ?",
+        "ta": "வழியில {n} கம்பெனிங்க இருக்கு: {list}. எதைப் பத்தி சொல்லட்டும்?",
+    },
+    "company_item": {"en": "{name}, {where}", "hi": "{name}, {where}", "kn": "{name}, {where}", "ta": "{name}, {where}"},
     "company_brief": {
         "en": "{name} is {where}. {about}{news} Want to hear about another company?",
         "hi": "{name} {where} है। {about}{news} किसी और कंपनी के बारे में सुनें?",

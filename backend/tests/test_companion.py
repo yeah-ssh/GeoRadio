@@ -123,15 +123,24 @@ def test_companion_asks_when_stuck_then_follows_up(session):
 
         await s.on_text("companies please", "en")
         await s.director.pump()
-        brief = said(s)[-1]
-        assert brief["asks"] == "followup" and brief["topic"] == "companies"
-        assert "Flipkart" in brief["text"] and "Mint" in brief["text"]
-        assert any(m["type"] == "poi" and m["place"]["name"] == "Flipkart" for m in s.sent)
+        menu = said(s)[-1]  # a short list along the way; the driver picks one
+        assert menu["asks"] == "pick_company" and [o["name"] for o in menu["options"]] == ["Flipkart", "Wipro"]
+        assert "Flipkart" in menu["text"] and "Wipro" in menu["text"]
+        assert any(m["type"] == "poi" and m["place"]["name"] == "Wipro" for m in s.sent)
 
         await finish_current(s)
-        await s.on_text("another one", "en")
+        await s.on_text("the second one", "en")
         await s.director.pump()
-        assert "Wipro" in said(s)[-1]["text"]
+        brief = said(s)[-1]
+        assert brief["asks"] == "followup" and brief["topic"] == "companies" and "Wipro" in brief["text"]
+
+        await finish_current(s)
+        s.pending = {"type": "pick_company", "topic": "companies", "options": menu["options"],
+                     "comps": s.svc.companies.items, "expires": time.time() + 30}
+        await s.on_text("flipkart", "en")
+        await s.director.pump()
+        brief = said(s)[-1]
+        assert "Flipkart" in brief["text"] and "Mint" in brief["text"]  # what they do + the latest headline
 
         await finish_current(s)
         await s.on_text("no thanks", "en")

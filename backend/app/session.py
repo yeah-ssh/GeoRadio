@@ -165,7 +165,7 @@ class Session:
     def _say_msg(self, item: Item, audio) -> dict:
         p = item.pending or {}
         opts = p.get("options")
-        if p.get("type") == "pick_place":
+        if p.get("type") in ("pick_place", "pick_company"):
             opts = [{"name": o["name"], "area": o.get("area", "")} for o in opts]
         return {"type": "say", "id": item.id, "text": item.text, "lang": item.lang, "kind": item.kind,
                 "priority": item.priority, "expect_reply": item.expect_reply, "asks": p.get("type"),
@@ -746,20 +746,49 @@ class Session:
     def _nothing(self) -> None:
         self.ask(t("nothing_found", self.lang), {"type": "topic_choice", "options": CHOICE_TOPICS})
 
+    def _where(self, c: dict) -> str:
+        return (t("where_ahead", self.lang, dist=dist(c["ahead_m"], self.lang), side=w(c["side"], self.lang))
+                if c.get("ahead_m") else t("where_away", self.lang, dist=dist(c["distance_m"], self.lang)))
+
     async def company_next(self) -> None:
+        """A short list of companies along the way; the driver picks one to hear about."""
         if not self.pos:
             return
-        comps = await self.svc.companies.nearby(self.pos, self.route, self.pos_m, exclude=self.said["companies"])
+        comps = await self.svc.companies.nearby(self.pos, self.route, self.pos_m, exclude=self.said["companies"],
+                                                limit=5)
         if not comps:
             self._nothing()
             return
-        c = comps[0]
+        # Offer the ones worth hearing about: real news and a known story beat an anonymous office.
+        profs = await asyncio.gather(*(self.svc.companies.profile(c["name"], self.lang) for c in comps),
+                                     return_exceptions=True)
+        def score(i: int) -> int:
+            p = profs[i] if isinstance(profs[i], dict) else {}
+            return 2 * bool(p.get("news")) + bool((p.get("about") or {}).get("summary"))
+        best = sorted(range(len(comps)), key=lambda i: (-score(i), i))[:3]
+        comps = [comps[i] for i in best]
+        # then read them out in the order we'll pass them: on the route first, nearest first
+        comps.sort(key=lambda c: (not c.get("ahead_m"), c.get("ahead_m") or c.get("distance_m") or 0))
+        if len(comps) == 1:
+            await self.company_detail(comps[0])
+            return
+        for c in comps:
+            self.said["companies"].add(c["name"])
+            await self.send({"type": "poi", "place": {"name": c["name"], "lat": c["lat"], "lng": c["lng"],
+                                                      "category": "company"}})
+        items = [t("company_item", self.lang, name=c["name"], where=self._where(c)) for c in comps]
+        sep, last = {"hi": (", ", " और "), "kn": (", ", " ಮತ್ತು "), "ta": (", ", " மற்றும் ")}.get(self.lang, (", ", ", and "))
+        listing = sep.join(items[:-1]) + last + items[-1]
+        options = [{"name": c["name"], "area": self._where(c)} for c in comps]
+        self.ask(t("company_options", self.lang, n=len(comps), list=listing),
+                 {"type": "pick_company", "topic": "companies", "options": options, "comps": comps})
+
+    async def company_detail(self, c: dict) -> None:
         self.said["companies"].add(c["name"])
         await self.send({"type": "poi", "place": {"name": c["name"], "lat": c["lat"], "lng": c["lng"],
                                                   "category": "company"}})
         prof = await self.svc.companies.profile(c["name"], self.lang)
-        where = (t("where_ahead", self.lang, dist=dist(c["ahead_m"], self.lang), side=w(c["side"], self.lang))
-                 if c.get("ahead_m") else t("where_away", self.lang, dist=dist(c["distance_m"], self.lang)))
+        where = self._where(c)
         text = await self.brain.company_brief(c, prof, where)
         if not text:
             about = ""
@@ -908,6 +937,36 @@ class Session:
                 self.declined_at = time.time()
                 self.say("reroute_no", P1)
             return True
+        if typ == "pick_company":
+            comps = p.get("comps") or []
+            idx = ordinal(text)
+            if idx is None:
+                tt = tokens(text)
+                scored = [(len(tt & tokens(c["name"])), i) for i, c in enumerate(comps)]
+                best = max(scored, default=(0, None))
+                idx = best[1] if best[0] > 0 else None
+            if idx is not None and idx < len(comps):
+                self.pending = None
+                await self.company_detail(comps[idx])
+                return True
+            pick = choose(text)
+            if wants_another(text) or pick == "companies":
+                self.pending = None
+                await self.company_next()
+                return True
+            if pick:
+                self.pending = None
+                await self.offer(pick)
+                return True
+            if yn is True and comps:
+                self.pending = None
+                await self.company_detail(comps[0])
+                return True
+            if yn is False or quiet:
+                self.pending = None
+                self.say("ok", P1)
+                return True
+            return False
         if typ == "pick_place":
             opts = p.get("options") or []
             idx = ordinal(text)

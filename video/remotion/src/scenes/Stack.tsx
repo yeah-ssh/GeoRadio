@@ -4,7 +4,7 @@ import { Bokeh } from "../components/Bokeh";
 import { fadeIn, fadeOut, Kinetic } from "../components/Kinetic";
 import { C, FONT } from "../theme";
 
-export const STACK_LEN = 570;
+export const STACK_LEN = 540;
 
 type Node = { id: string; x: number; y: number; w: number; h: number; title: string; lines: string[]; color: string; at: number };
 

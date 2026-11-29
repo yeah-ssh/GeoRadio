@@ -188,12 +188,14 @@ class Brain:
         facts = (f"Company: {c['name']} (map type: {c.get('kind')}). Where, relative to the driver: {where}.\n"
                  f"Wikipedia: {about.get('description') or '-'}. {(about.get('summary') or '')[:600]}\n"
                  f"Recent headlines:\n{heads}")
-        known = "Explain in plain words what they do or build." if about.get("summary") else \
-            "You have no information about what they do: say so honestly in a few words."
-        news = "Add the headline in one short clause naming the source." if prof.get("news") else \
-            "There is no news: do not mention news at all."
+        known = ("Explain in one plain sentence what they do or build." if about.get("summary") else
+                 "Say what they do only if the headlines make it clear; never guess." if prof.get("news") else
+                 "You have no information about what they do: say so honestly in a few words.")
+        news = ("Then give the most recent headline about them, naming the source (one sentence)."
+                if prof.get("news") else \
+            "There is no news: do not mention news at all.")
         return await self._write(
-            f"Max 40 words, like a friend chatting. Start with the company name and where it is. {known} {news} "
+            f"Max 50 words, like a friend chatting. Start with the company name and where it is. {known} {news} "
             "Do not address the listener as 'driver' or 'mate'. End with a short question like "
             "'Want more on them, or another company?'", facts)
 

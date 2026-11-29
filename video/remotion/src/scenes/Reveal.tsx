@@ -7,7 +7,7 @@ import { Ribbon } from "../components/Ribbon";
 import M from "../data/manifest.json";
 import { C, FONT, s } from "../theme";
 
-export const REVEAL_LEN = 597;
+export const REVEAL_LEN = 449;
 
 const Logo: React.FC = () => {
   const f = useCurrentFrame();
@@ -38,7 +38,7 @@ const Pillars: React.FC = () => {
   const f = useCurrentFrame();
   const langs = ["English", "हिन्दी", "ಕನ್ನಡ", "தமிழ்"];
   return (
-    <AbsoluteFill style={{ alignItems: "center", justifyContent: "center", flexDirection: "column", gap: 60, opacity: fadeOut(f, 112) }}>
+    <AbsoluteFill style={{ alignItems: "center", justifyContent: "center", flexDirection: "column", gap: 60, opacity: fadeOut(f, 93) }}>
       <Kinetic text="Voice first. Hands free. Made for Indian roads." at={0} size={80} maxWidth={1800} />
       <div style={{ display: "flex", gap: 34 }}>
         {langs.map((l, i) => (
@@ -107,14 +107,11 @@ export const Reveal: React.FC = () => {
       <Sequence durationInFrames={216}>
         <Logo />
       </Sequence>
-      <Sequence from={216} durationInFrames={125}>
+      <Sequence from={216} durationInFrames={105}>
         <Pillars />
       </Sequence>
-      <Sequence from={341} durationInFrames={128}>
+      <Sequence from={321} durationInFrames={128}>
         <Feature scene="drive" from={marks("drive").preview - 0.3} title="Say where you're going." sub="No typing. Geo hears you, finds the place and picks the fastest route in live traffic." />
-      </Sequence>
-      <Sequence from={469} durationInFrames={128}>
-        <Feature scene="demo" flip from={marks("demo").companion_question - 0.3} title="Stuck? Geo keeps you company." sub="Companies around you, food on the way, local news. Just ask." />
       </Sequence>
     </AbsoluteFill>
   );

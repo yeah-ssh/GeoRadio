@@ -21,34 +21,36 @@ REM = HERE / "remotion"
 PUB = REM / "public"
 FPS = 30
 
-PROBLEM, REVEAL, STACK, OUTRO = 810, 597, 570, 255  # frames, must match the scene components
-TITLE = 3.0  # "Live demo" card before the footage
+PROBLEM, REVEAL, STACK, OUTRO = 330, 449, 540, 255  # frames, must match the scene components
+TITLE = 2.5  # "Live demo" card before the footage
 
 # (scene, from_s, to_s, rate)
 EDL = [
-    ("drive", 2.3, 7.5, 2.0),
+    ("drive", 2.3, 7.5, 3.0),
     ("drive", 7.5, 26.7, 1.0),
-    ("drive", 26.7, 38.0, 4.0),
-    ("drive", 50.3, 54.2, 1.0),
-    ("drive", 60.0, 68.4, 2.0),
     ("hindi", 11.6, 24.6, 1.0),
-    ("demo", 17.3, 37.6, 1.0),
-    ("demo", 37.6, 47.6, 8.0),
-    ("demo", 47.6, 58.2, 1.0),
-    ("demo", 58.2, 61.9, 4.0),
-    ("demo", 61.9, 84.0, 1.0),
+    ("demo", 17.0, 36.0, 1.0),
+    ("demo", 36.0, 45.5, 8.0),
+    ("demo", 45.5, 56.2, 1.0),
+    ("demo", 56.2, 60.5, 4.0),
+    ("demo", 60.5, 79.3, 1.0),
+    ("demo", 79.3, 81.7, 3.0),
+    ("demo", 81.7, 104.0, 1.0),
+    ("demo", 104.0, 105.7, 3.0),
+    ("demo", 105.7, 120.5, 1.0),
 ]
 
 # Left-hand step titles, keyed to a moment in a recording
 STEPS = [
     ("drive", 2.3, "Start driving", "Location and mic check, then Geo says hello."),
     ("drive", 12.2, "Just say where", "Geo asked, so it's already listening. No tapping."),
-    ("drive", 16.6, "Live traffic routes", "Three routes from real TomTom traffic. It starts by itself."),
-    ("drive", 26.7, "Turn by turn", "A signboard banner up top, every turn spoken out loud."),
-    ("drive", 50.3, "It never drops your trip", "Reload, or lose the network: the trip comes back."),
+    ("drive", 16.6, "Live traffic routes", "Real TomTom traffic. The trip starts by itself."),
     ("hindi", 11.6, "Speaks your language", "Ask in Hindi, hear Hindi back. Kannada and Tamil too."),
-    ("demo", 17.3, "Heads-up before the jam", "Geo warns you early, and asks before it reroutes."),
-    ("demo", 47.6, "Stuck? Geo keeps you company", "Companies around you, food on the way, local news."),
+    ("demo", 17.0, "It asks before rerouting", "A jam ahead? Geo tells you, then lets you decide."),
+    ("demo", 45.5, "Stuck? Geo keeps you company", "Companies, food or local news. Your pick."),
+    ("demo", 60.5, "Companies on your route", "Geo lists the ones you're about to pass."),
+    ("demo", 79.3, "Pick one, hear the news", "What they do, and their latest headline."),
+    ("demo", 104.0, "Hungry? Food ahead", "A place on your side of the road, and a reminder."),
 ]
 
 SCENE_LABEL = {"drive": "Real phone, real GPS route, Indiranagar to Koramangala",
@@ -138,7 +140,9 @@ def main():
                 if not seg:
                     continue
                 text = e["msg"]["text"]
-                tapped = {"no": "Stay on this route", "companies": "Companies nearby"}.get(text.lower())
+                tapped = {"no": "Stay on this route", "companies": "Companies nearby", "the third one": "Thoughtworks Technologies",
+                          "the first one": "first company", "the second one": "second company", "food": "Food instead",
+                          "yes remind me": "Remind me"}.get(text.lower())
                 subs.append({"who": "Tap" if tapped else "You", "text": tapped or text,
                              "at": round(at - (0.2 if tapped else 1.4), 3), "dur": 2.4})
 

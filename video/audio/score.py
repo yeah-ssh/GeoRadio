@@ -176,7 +176,7 @@ chords(hit_t + 0.2, r1 + 0.5, 0.20, bright=1800)
 plucks(r0 + 216 / 30, r1, 0.08, every=BEAT / 2)
 
 # Feature-card whooshes in the reveal (each card enters)
-for fr in (216, 341, 469, 597):
+for fr in (216, 321):
     w = band(noise(0.9), 500, 5000) * np.hanning(int(0.9 * SR))
     add(sfx, w, r0 + fr / 30 - 0.35, 0.10)
 

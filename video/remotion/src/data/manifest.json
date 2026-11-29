@@ -1,51 +1,29 @@
 {
  "fps": 30,
- "total": 178.9,
+ "total": 178.729,
  "sections": {
   "problem": [
    0,
-   27.0
+   11.0
   ],
   "reveal": [
-   27.0,
-   46.9
+   11.0,
+   25.96666666666667
   ],
   "demo": [
-   46.9,
-   151.4
+   25.96666666666667,
+   152.22916666666666
   ],
   "stack": [
-   151.4,
-   170.4
+   152.22916666666666,
+   170.22916666666666
   ],
   "outro": [
-   170.4,
-   178.9
+   170.22916666666666,
+   178.72916666666666
   ]
  },
  "scenes": {
-  "demo": {
-   "marks": {
-    "demo_tap": 1.995,
-    "jam_question": 17.899,
-    "stay_tap": 31.825,
-    "companion_question": 48.239,
-    "companies_tap": 57.583,
-    "company_answer": 62.425,
-    "history": 84.622
-   },
-   "duration": 87.70977401733398
-  },
-  "hindi": {
-   "marks": {
-    "start_tap": 2.484,
-    "skip_wake": 5.299,
-    "greeting": 7.399,
-    "answer": 12.505,
-    "hindi_answer": 17.217
-   },
-   "duration": 26.13128089904785
-  },
   "drive": {
    "marks": {
     "start_tap": 2.487,
@@ -61,226 +39,302 @@
     "online": 67.184
    },
    "duration": 70.1944830417633
+  },
+  "hindi": {
+   "marks": {
+    "start_tap": 2.484,
+    "skip_wake": 5.299,
+    "greeting": 7.399,
+    "answer": 12.505,
+    "hindi_answer": 17.217
+   },
+   "duration": 26.13128089904785
+  },
+  "demo": {
+   "marks": {
+    "demo_tap": 1.983,
+    "jam_question": 17.486,
+    "stay_tap": 30.841,
+    "companion_question": 45.839,
+    "companies_tap": 55.824,
+    "company_list": 60.736,
+    "company_pick": 79.004,
+    "company_detail": 81.91,
+    "food_tap": 103.613,
+    "food_offer": 105.972,
+    "remind_tap": 116.188
+   },
+   "duration": 121.99726891517639
   }
  },
  "demo": {
-  "length": 104.5,
-  "title": 3.0,
+  "length": 126.262,
+  "title": 2.5,
   "segments": [
    {
     "scene": "drive",
     "from": 2.3,
     "to": 7.5,
-    "rate": 2.0,
-    "at": 3.0,
-    "dur": 2.6
+    "rate": 3.0,
+    "at": 2.5,
+    "dur": 1.733
    },
    {
     "scene": "drive",
     "from": 7.5,
     "to": 26.7,
     "rate": 1.0,
-    "at": 5.6,
+    "at": 4.233,
     "dur": 19.2
-   },
-   {
-    "scene": "drive",
-    "from": 26.7,
-    "to": 38.0,
-    "rate": 4.0,
-    "at": 24.8,
-    "dur": 2.825
-   },
-   {
-    "scene": "drive",
-    "from": 50.3,
-    "to": 54.2,
-    "rate": 1.0,
-    "at": 27.625,
-    "dur": 3.9
-   },
-   {
-    "scene": "drive",
-    "from": 60.0,
-    "to": 68.4,
-    "rate": 2.0,
-    "at": 31.525,
-    "dur": 4.2
    },
    {
     "scene": "hindi",
     "from": 11.6,
     "to": 24.6,
     "rate": 1.0,
-    "at": 35.725,
+    "at": 23.433,
     "dur": 13.0
    },
    {
     "scene": "demo",
-    "from": 17.3,
-    "to": 37.6,
+    "from": 17.0,
+    "to": 36.0,
     "rate": 1.0,
-    "at": 48.725,
-    "dur": 20.3
+    "at": 36.433,
+    "dur": 19.0
    },
    {
     "scene": "demo",
-    "from": 37.6,
-    "to": 47.6,
+    "from": 36.0,
+    "to": 45.5,
     "rate": 8.0,
-    "at": 69.025,
-    "dur": 1.25
+    "at": 55.433,
+    "dur": 1.188
    },
    {
     "scene": "demo",
-    "from": 47.6,
-    "to": 58.2,
+    "from": 45.5,
+    "to": 56.2,
     "rate": 1.0,
-    "at": 70.275,
-    "dur": 10.6
+    "at": 56.621,
+    "dur": 10.7
    },
    {
     "scene": "demo",
-    "from": 58.2,
-    "to": 61.9,
+    "from": 56.2,
+    "to": 60.5,
     "rate": 4.0,
-    "at": 80.875,
-    "dur": 0.925
+    "at": 67.321,
+    "dur": 1.075
    },
    {
     "scene": "demo",
-    "from": 61.9,
-    "to": 84.0,
+    "from": 60.5,
+    "to": 79.3,
     "rate": 1.0,
-    "at": 81.8,
-    "dur": 22.1
+    "at": 68.396,
+    "dur": 18.8
+   },
+   {
+    "scene": "demo",
+    "from": 79.3,
+    "to": 81.7,
+    "rate": 3.0,
+    "at": 87.196,
+    "dur": 0.8
+   },
+   {
+    "scene": "demo",
+    "from": 81.7,
+    "to": 104.0,
+    "rate": 1.0,
+    "at": 87.996,
+    "dur": 22.3
+   },
+   {
+    "scene": "demo",
+    "from": 104.0,
+    "to": 105.7,
+    "rate": 3.0,
+    "at": 110.296,
+    "dur": 0.567
+   },
+   {
+    "scene": "demo",
+    "from": 105.7,
+    "to": 120.5,
+    "rate": 1.0,
+    "at": 110.862,
+    "dur": 14.8
    }
   ],
   "audio": [
    {
-    "src": "media/demo_clip_2.wav",
-    "at": 48.981,
-    "dur": 13.056,
-    "vol": 1.0
-   },
-   {
-    "src": "sfx/tone_660.wav",
-    "at": 62.041,
-    "dur": 0.2,
-    "vol": 0.5
-   },
-   {
-    "src": "sfx/tone_990.wav",
-    "at": 62.132,
-    "dur": 0.2,
-    "vol": 0.5
-   },
-   {
-    "src": "media/demo_clip_3.wav",
-    "at": 64.511,
-    "dur": 4.096,
-    "vol": 1.0
-   },
-   {
-    "src": "media/demo_clip_4.wav",
-    "at": 70.859,
-    "dur": 8.192,
-    "vol": 1.0
-   },
-   {
-    "src": "sfx/tone_660.wav",
-    "at": 79.051,
-    "dur": 0.2,
-    "vol": 0.5
-   },
-   {
-    "src": "sfx/tone_990.wav",
-    "at": 79.141,
-    "dur": 0.2,
-    "vol": 0.5
-   },
-   {
-    "src": "media/demo_clip_5.wav",
-    "at": 81.995,
-    "dur": 21.007,
-    "vol": 1.0
-   },
-   {
-    "src": "sfx/tone_660.wav",
-    "at": 103.001,
-    "dur": 0.2,
-    "vol": 0.5
-   },
-   {
-    "src": "sfx/tone_990.wav",
-    "at": 103.091,
-    "dur": 0.2,
-    "vol": 0.5
-   },
-   {
-    "src": "sfx/tone_880.wav",
-    "at": 38.646,
-    "dur": 0.2,
-    "vol": 0.5
-   },
-   {
-    "src": "media/hindi_mic_0.wav",
-    "at": 35.851,
-    "dur": 2.786,
-    "vol": 1.0
-   },
-   {
-    "src": "sfx/tone_660.wav",
-    "at": 38.736,
-    "dur": 0.2,
-    "vol": 0.5
-   },
-   {
-    "src": "media/hindi_clip_1.wav",
-    "at": 41.326,
-    "dur": 6.912,
-    "vol": 1.0
-   },
-   {
     "src": "media/drive_clip_0.wav",
-    "at": 5.86,
+    "at": 4.493,
     "dur": 4.096,
     "vol": 1.0
    },
    {
     "src": "sfx/tone_660.wav",
-    "at": 9.958,
+    "at": 8.591,
     "dur": 0.2,
     "vol": 0.5
    },
    {
     "src": "sfx/tone_990.wav",
-    "at": 10.048,
+    "at": 8.681,
     "dur": 0.2,
     "vol": 0.5
    },
    {
     "src": "sfx/tone_880.wav",
-    "at": 13.247,
+    "at": 11.88,
     "dur": 0.2,
     "vol": 0.5
    },
    {
     "src": "media/drive_mic_0.wav",
-    "at": 10.172,
+    "at": 8.805,
     "dur": 3.065,
     "vol": 1.0
    },
    {
     "src": "sfx/tone_660.wav",
-    "at": 13.337,
+    "at": 11.97,
     "dur": 0.2,
     "vol": 0.5
    },
    {
     "src": "media/drive_clip_1.wav",
-    "at": 16.587,
+    "at": 15.22,
     "dur": 8.107,
+    "vol": 1.0
+   },
+   {
+    "src": "sfx/tone_880.wav",
+    "at": 26.354,
+    "dur": 0.2,
+    "vol": 0.5
+   },
+   {
+    "src": "media/hindi_mic_0.wav",
+    "at": 23.559,
+    "dur": 2.786,
+    "vol": 1.0
+   },
+   {
+    "src": "sfx/tone_660.wav",
+    "at": 26.444,
+    "dur": 0.2,
+    "vol": 0.5
+   },
+   {
+    "src": "media/hindi_clip_1.wav",
+    "at": 29.034,
+    "dur": 6.912,
+    "vol": 1.0
+   },
+   {
+    "src": "media/demo_clip_2.wav",
+    "at": 36.797,
+    "dur": 12.459,
+    "vol": 1.0
+   },
+   {
+    "src": "sfx/tone_660.wav",
+    "at": 49.265,
+    "dur": 0.2,
+    "vol": 0.5
+   },
+   {
+    "src": "sfx/tone_990.wav",
+    "at": 49.349,
+    "dur": 0.2,
+    "vol": 0.5
+   },
+   {
+    "src": "media/demo_clip_3.wav",
+    "at": 51.411,
+    "dur": 3.499,
+    "vol": 1.0
+   },
+   {
+    "src": "media/demo_clip_4.wav",
+    "at": 56.886,
+    "dur": 9.045,
+    "vol": 1.0
+   },
+   {
+    "src": "sfx/tone_660.wav",
+    "at": 65.936,
+    "dur": 0.2,
+    "vol": 0.5
+   },
+   {
+    "src": "sfx/tone_990.wav",
+    "at": 66.026,
+    "dur": 0.2,
+    "vol": 0.5
+   },
+   {
+    "src": "media/demo_clip_5.wav",
+    "at": 68.611,
+    "dur": 17.067,
+    "vol": 1.0
+   },
+   {
+    "src": "sfx/tone_660.wav",
+    "at": 85.681,
+    "dur": 0.2,
+    "vol": 0.5
+   },
+   {
+    "src": "sfx/tone_990.wav",
+    "at": 85.771,
+    "dur": 0.2,
+    "vol": 0.5
+   },
+   {
+    "src": "media/demo_clip_6.wav",
+    "at": 88.195,
+    "dur": 20.495,
+    "vol": 1.0
+   },
+   {
+    "src": "sfx/tone_660.wav",
+    "at": 108.69,
+    "dur": 0.2,
+    "vol": 0.5
+   },
+   {
+    "src": "sfx/tone_990.wav",
+    "at": 108.78,
+    "dur": 0.2,
+    "vol": 0.5
+   },
+   {
+    "src": "media/demo_clip_7.wav",
+    "at": 111.033,
+    "dur": 9.301,
+    "vol": 1.0
+   },
+   {
+    "src": "sfx/tone_660.wav",
+    "at": 120.335,
+    "dur": 0.2,
+    "vol": 0.5
+   },
+   {
+    "src": "sfx/tone_990.wav",
+    "at": 120.425,
+    "dur": 0.2,
+    "vol": 0.5
+   },
+   {
+    "src": "media/demo_clip_8.wav",
+    "at": 122.247,
+    "dur": 2.731,
     "vol": 1.0
    }
   ],
@@ -288,176 +342,230 @@
    {
     "who": "Geo",
     "text": "Hi, I'm Geo, your co-passenger. Where are we headed today?",
-    "at": 5.86,
+    "at": 4.493,
     "dur": 4.096
    },
    {
     "who": "You",
     "text": "Take me to Koramangala",
-    "at": 12.157,
+    "at": 10.79,
     "dur": 2.4
    },
    {
     "who": "Geo",
     "text": "Okay, Koramangala. It's 6.0 kilometres, about 13 minutes, and traffic looks fine. Let's go.",
-    "at": 16.587,
+    "at": 15.22,
     "dur": 8.107
    },
    {
     "who": "You",
     "text": "आज बारिश होगी क्या?",
-    "at": 37.536,
+    "at": 25.244,
     "dur": 2.4
    },
    {
     "who": "Geo",
     "text": "अभी मौसम clear है, 18 डिग्री। अगले कुछ घंटों में बारिश की संभावना करीब 0 प्रतिशत है।",
-    "at": 41.326,
+    "at": 29.034,
     "dur": 6.912
    },
    {
     "who": "Geo",
     "text": "Heads up. Slow traffic for the next 650 metres near Outer Ring Road. About 13 minutes to clear. There's a route via Tank Bund Road that saves you 7 minutes. Want to switch?",
-    "at": 48.981,
-    "dur": 13.056
+    "at": 36.797,
+    "dur": 12.459
    },
    {
     "who": "Tap",
     "text": "Stay on this route",
-    "at": 63.101,
+    "at": 50.127,
     "dur": 2.4
    },
    {
     "who": "Geo",
     "text": "Okay, staying on this road. I'll keep you company.",
-    "at": 64.511,
-    "dur": 4.096
+    "at": 51.411,
+    "dur": 3.499
    },
    {
     "who": "Geo",
     "text": "Looks like we'll be crawling for about 13 more minutes. Want to hear about companies around here, a good place to eat or local news?",
-    "at": 70.859,
-    "dur": 8.192
+    "at": 56.886,
+    "dur": 9.045
    },
    {
     "who": "Tap",
     "text": "Companies nearby",
-    "at": 80.11,
+    "at": 66.799,
     "dur": 2.4
    },
    {
     "who": "Geo",
-    "text": "Thoughtworks Technologies is about 1.7 kilometres away. It is an American software company that provides software design and delivery, tools, and consulting services. It also focuses on enterprise platforms modernization and AI first software delivery. Want more on them, or another company?",
-    "at": 81.995,
-    "dur": 21.007
+    "text": "There are 3 companies along the way: Ascent HR Technologies, 400 metres ahead on your right, Spectro Cloud India, 600 metres ahead on your right, and Thoughtworks Technologies, about 1.7 kilometres away. Which one should I tell you about?",
+    "at": 68.611,
+    "dur": 17.067
+   },
+   {
+    "who": "Tap",
+    "text": "Thoughtworks Technologies",
+    "at": 86.749,
+    "dur": 2.4
+   },
+   {
+    "who": "Geo",
+    "text": "Thoughtworks Technologies is about 1.7 kilometres away. It is an American software company that provides software design and delivery, and tools and consulting services. Thoughtworks CEO makes case for cross-vendor AI agent control plane, reported by Computer Weekly. Want more on them, or another company?",
+    "at": 88.195,
+    "dur": 20.495
+   },
+   {
+    "who": "Tap",
+    "text": "Food instead",
+    "at": 109.769,
+    "dur": 2.4
+   },
+   {
+    "who": "Geo",
+    "text": "There's New Udupi Grand, 1 kilometre ahead on your left. Want me to remind you when we're close, or hear another option?",
+    "at": 111.033,
+    "dur": 9.301
+   },
+   {
+    "who": "Tap",
+    "text": "Remind me",
+    "at": 121.201,
+    "dur": 2.4
+   },
+   {
+    "who": "Geo",
+    "text": "Great, I'll tell you when you're close.",
+    "at": 122.247,
+    "dur": 2.731
    }
   ],
   "steps": [
    {
-    "at": 3.0,
+    "at": 2.5,
     "title": "Start driving",
     "sub": "Location and mic check, then Geo says hello."
    },
    {
-    "at": 10.3,
+    "at": 8.933,
     "title": "Just say where",
     "sub": "Geo asked, so it's already listening. No tapping."
    },
    {
-    "at": 14.7,
+    "at": 13.333,
     "title": "Live traffic routes",
-    "sub": "Three routes from real TomTom traffic. It starts by itself."
+    "sub": "Real TomTom traffic. The trip starts by itself."
    },
    {
-    "at": 24.8,
-    "title": "Turn by turn",
-    "sub": "A signboard banner up top, every turn spoken out loud."
-   },
-   {
-    "at": 27.625,
-    "title": "It never drops your trip",
-    "sub": "Reload, or lose the network: the trip comes back."
-   },
-   {
-    "at": 35.725,
+    "at": 23.433,
     "title": "Speaks your language",
     "sub": "Ask in Hindi, hear Hindi back. Kannada and Tamil too."
    },
    {
-    "at": 48.725,
-    "title": "Heads-up before the jam",
-    "sub": "Geo warns you early, and asks before it reroutes."
+    "at": 36.433,
+    "title": "It asks before rerouting",
+    "sub": "A jam ahead? Geo tells you, then lets you decide."
    },
    {
-    "at": 70.275,
+    "at": 56.621,
     "title": "Stuck? Geo keeps you company",
-    "sub": "Companies around you, food on the way, local news."
+    "sub": "Companies, food or local news. Your pick."
+   },
+   {
+    "at": 68.396,
+    "title": "Companies on your route",
+    "sub": "Geo lists the ones you're about to pass."
+   },
+   {
+    "at": 87.196,
+    "title": "Pick one, hear the news",
+    "sub": "What they do, and their latest headline."
+   },
+   {
+    "at": 110.296,
+    "title": "Hungry? Food ahead",
+    "sub": "A place on your side of the road, and a reminder."
    }
   ],
   "labels": [
    {
-    "at": 3.0,
+    "at": 2.5,
     "text": "Real phone, real GPS route, Indiranagar to Koramangala"
    },
    {
-    "at": 35.725,
+    "at": 23.433,
     "text": "Real voice, in Hindi"
    },
    {
-    "at": 48.725,
+    "at": 36.433,
     "text": "Demo ride, simulated GPS along a real Bengaluru route"
    }
   ],
   "speech": [
    [
-    5.86,
-    9.956
+    4.493,
+    8.589
    ],
    [
-    10.172,
-    13.237
+    8.805,
+    11.87
    ],
    [
-    16.587,
-    24.694
+    15.22,
+    23.327
    ],
    [
-    35.851,
-    38.637
+    23.559,
+    26.345
    ],
    [
-    41.326,
-    48.238
+    29.034,
+    35.946
    ],
    [
-    48.981,
-    62.037
+    36.797,
+    49.256
    ],
    [
-    64.511,
-    68.607
+    51.411,
+    54.91
    ],
    [
-    70.859,
-    79.051
+    56.886,
+    65.931
    ],
    [
-    81.995,
-    103.002
+    68.611,
+    85.678
+   ],
+   [
+    88.195,
+    108.69
+   ],
+   [
+    111.033,
+    120.334
+   ],
+   [
+    122.247,
+    124.978
    ]
   ],
   "cuts": [
-   3.0,
-   5.6,
-   24.8,
-   27.625,
-   31.525,
-   35.725,
-   48.725,
-   69.025,
-   70.275,
-   80.875,
-   81.8
+   2.5,
+   4.233,
+   23.433,
+   36.433,
+   55.433,
+   56.621,
+   67.321,
+   68.396,
+   87.196,
+   87.996,
+   110.296,
+   110.862
   ]
  }
 }

@@ -133,8 +133,7 @@ class Companies:
             return hit[1]
         wiki = await self._wikipedia(name)
         core = core_name(name)
-        heads = await self.news.headlines("en" if lang == "en" else lang, None, "Bengaluru", topic=f'"{core}"', n=6)
-        heads = [h for h in heads if core.lower().split()[0] in h.title.lower()][:3]
+        heads = await self.news.about(core)
         prof = {"name": name, "about": wiki,
                 "news": [{"title": h.title, "source": h.source} for h in heads]}
         self._profiles[key] = (time.time(), prof)

@@ -292,6 +292,9 @@ function setChips(msg) {
   if (msg.asks === "topic_choice") {
     items = (msg.options || ["companies", "food", "news"]).map((o, i) => chip((TOPIC[o] || [o])[0], say(o), { lead: i === 0, ico: (TOPIC[o] || [])[1] }));
     items.push(chip("Not now", say("no thanks")));
+  } else if (msg.asks === "pick_company") {
+    items = (msg.options || []).map((o, i) => chip(o.name, say(`the ${ORD[i]} one`), { lead: i === 0, sub: o.area || "", ico: "building-2" }));
+    items.push(chip("Food instead", say("food"), { ico: "utensils" }));
   } else if (msg.asks === "pick_place") {
     items = (msg.options || []).map((o, i) => chip(o.name, say(`the ${ORD[i]} one`), { lead: i === 0, sub: o.area || "" }));
     items.push(chip("Neither", say("no")));

@@ -23,7 +23,8 @@ CITY_WORDS = {
 # locality names that also mean something else ("Central Silk Board" is a sericulture body)
 AMBIGUOUS = {"silk board", "agara", "madiwala"}
 JUNK = ("scorecard", "statistics", "live score", "matches, ", "squads", "horoscope", "राशिफल", "gold rate",
-        "सोना", "live updates", "live blog")
+        "सोना", "live updates", "live blog", "funding rounds", "list of investors", "company profile",
+        "competitors", "employees, revenue", "share price today")
 
 TOPIC_QUERY = {"tech": "technology", "cricket": "cricket", "business": "business",
                "movies": "cinema", "events": "events", "food_spots": "restaurant"}
@@ -42,14 +43,14 @@ class News:
         self._cache: dict = {}
         self._served: set[str] = set()  # don't repeat headlines in a session-ish window
 
-    async def _fetch(self, query: str, lang: str) -> list[Headline]:
+    async def _fetch(self, query: str, lang: str, window: str = "2d") -> list[Headline]:
         lang = norm_lang(lang)
-        key = (query, lang)
+        key = (query, lang, window)
         hit = self._cache.get(key)
         if hit and time.time() - hit[0] < 900:
             return hit[1]
         hl, ceid = HL[lang]
-        url = f"https://news.google.com/rss/search?q={quote(query + ' when:2d')}&hl={hl}&gl=IN&ceid={ceid}"
+        url = f"https://news.google.com/rss/search?q={quote(query + f' when:{window}')}&hl={hl}&gl=IN&ceid={ceid}"
         items: list[Headline] = []
         try:
             r = await self.client.get(url, headers={"User-Agent": config.USER_AGENT}, timeout=8,
@@ -66,6 +67,20 @@ class News:
         self._cache[key] = (time.time(), items)
         return items
 
+    async def about(self, name: str, n: int = 3) -> list[Headline]:
+        """Recent headlines that actually name a company (one request, last 30 days)."""
+        key = name.lower().split()[0]
+        out: list[Headline] = []
+        for h in await self._fetch(name, "en", "30d"):
+            low = h.title.lower()
+            if key not in low or any(j in low for j in JUNK) or len(h.title) < 25:
+                continue
+            if all(h.title != o.title for o in out):
+                out.append(h)
+            if len(out) >= n:
+                break
+        return out
+
     async def headlines(self, lang: str, locality: str | None, city: str = "Bengaluru",
                         topic: str = "local", n: int = 2) -> list[Headline]:
         city_words = CITY_WORDS.get(city.lower(), [city.lower()])
@@ -74,9 +89,10 @@ class News:
         else:
             queries = [f"{TOPIC_QUERY.get(topic, topic)} {city}", TOPIC_QUERY.get(topic, topic) + " India"]
         out: list[Headline] = []
+        window = "30d" if topic.startswith('"') else "2d"  # a named company: its last month, not just today
         for q in queries:
             for lang_try in dict.fromkeys([lang, "en"]):
-                for h in await self._fetch(q, lang_try):
+                for h in await self._fetch(q, lang_try, window):
                     low = h.title.lower()
                     if (h.title in self._served or any(j in low for j in JUNK) or h.title.count("#") > 1
                             or len(h.title) < 25):
