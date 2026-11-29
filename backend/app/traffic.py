@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import time
 from dataclasses import dataclass, field
 from typing import Optional
@@ -40,6 +41,14 @@ class Section:
 
 
 @dataclass
+class Instruction:
+    offset_m: float
+    maneuver: str      # TomTom codes: TURN_LEFT, KEEP_RIGHT, ROUNDABOUT_..., ARRIVE, ...
+    street: Optional[str]
+    message: str = ""
+
+
+@dataclass
 class Route:
     points: list[LatLng]
     cum: list[float]
@@ -49,6 +58,7 @@ class Route:
     sections: list[Section]
     streets: list[tuple[float, str]]  # (offset_m where this street starts, name)
     label: str = "main"
+    instructions: list[Instruction] = field(default_factory=list)
 
     @property
     def free_mps(self) -> float:
@@ -86,6 +96,12 @@ class Route:
         a = point_at(max(pos_m - 15, 0), self.points, self.cum)
         b = point_at(min(pos_m + 15, self.length_m), self.points, self.cum)
         return bearing(a, b)
+
+    def next_instruction(self, pos_m: float) -> Optional[Instruction]:
+        for ins in self.instructions:
+            if ins.offset_m > pos_m + 5 and ins.maneuver != "DEPART":
+                return ins
+        return None
 
     def to_client(self) -> dict:
         return {
@@ -135,16 +151,20 @@ def parse_tomtom(r: dict, label: str = "main") -> Route:
             length = cum[b] - cum[a]
             speed = max(3.6 * length / max(delay + length / 8.0, 1), 2.0)
         sections.append(Section(cum[a], cum[b], delay, float(speed), cat))
-    streets = []
+    streets, instructions = [], []
     for ins in (r.get("guidance") or {}).get("instructions", []):
         name = ins.get("street") or (ins.get("roadNumbers") or [None])[0]
+        off = float(ins.get("routeOffsetInMeters", 0))
         if name and (not streets or streets[-1][1] != name):
-            streets.append((float(ins.get("routeOffsetInMeters", 0)), name))
+            streets.append((off, name))
+        if ins.get("maneuver"):
+            instructions.append(Instruction(off, ins["maneuver"], name or None,
+                                            re.sub(r"<[^>]+>", "", ins.get("message", ""))))
     length = float(summ.get("lengthInMeters", cum[-1] if cum else 0))
     return Route(points, cum, length,
                  float(summ.get("travelTimeInSeconds", 0)),
                  float(summ.get("noTrafficTravelTimeInSeconds", summ.get("travelTimeInSeconds", 0))),
-                 _merge(sections), streets, label)
+                 _merge(sections), streets, label, instructions)
 
 
 def _merge(sections: list[Section], gap_m: float = 150) -> list[Section]:
@@ -200,6 +220,17 @@ def detect(main: Route, alt: Optional[Route], pos_m: float, horizon_m: float = 1
     return None
 
 
+def same_path(a: Route, b: Route, from_m: float = 0.0, check_m: float = 2500, tol_m: float = 45) -> bool:
+    """Does route b follow route a for the next ~2.5 km? (used to keep the rider on the route they chose)."""
+    n, hits = 12, 0
+    span = min(check_m, b.length_m)
+    for i in range(n):
+        p = point_at(span * i / (n - 1), b.points, b.cum)
+        off, d, _ = project(p, a.points, a.cum)
+        hits += d <= tol_m and off >= from_m - 200
+    return hits >= n - 1
+
+
 # ---------------------------------------------------------------- providers
 
 class DemoProvider:
@@ -230,7 +261,8 @@ class DemoProvider:
         travel += free_t
         instructions, off = [], 0.0
         for st in r["steps"]:
-            instructions.append({"routeOffsetInMeters": round(off), "street": st["name"]})
+            instructions.append({"routeOffsetInMeters": round(off), "street": st["name"],
+                                 "maneuver": st.get("maneuver", "STRAIGHT")})
             off += st["distance"]
         return {
             "summary": {"lengthInMeters": round(cum[-1]), "travelTimeInSeconds": round(travel),
@@ -265,23 +297,37 @@ class TomTomProvider:
         self.client = client
         self._cache: dict = {}
 
-    async def routes(self, origin: LatLng, dest: LatLng, rerouted: bool = False):
-        key = (round(origin[0], 3), round(origin[1], 3), round(dest[0], 3), round(dest[1], 3), int(time.time() // 120))
+    async def all_routes(self, origin: LatLng, dest: LatLng) -> list[Route]:
+        """Fastest route first, then up to 2 alternatives (all with live traffic)."""
+        key = (round(origin[0], 4), round(origin[1], 4), round(dest[0], 4), round(dest[1], 4), int(time.time() // 30))
         if key in self._cache:
             return self._cache[key]
         params = {"key": config.TOMTOM_API_KEY, "traffic": "true", "sectionType": "traffic",
-                  "maxAlternatives": "1", "travelMode": config.TOMTOM_TRAVEL_MODE,
-                  "instructionsType": "text", "routeType": "fastest", "computeTravelTimeFor": "all"}
+                  "maxAlternatives": "2", "travelMode": config.TOMTOM_TRAVEL_MODE,
+                  "instructionsType": "tagged", "language": "en-GB", "routeType": "fastest",
+                  "computeTravelTimeFor": "all"}
         url = self.URL.format(o=f"{origin[0]},{origin[1]}", d=f"{dest[0]},{dest[1]}")
         r = await self.client.get(url, params=params, timeout=10)
         r.raise_for_status()
-        routes = r.json().get("routes", [])
-        main = parse_tomtom(routes[0], "main")
-        alt = parse_tomtom(routes[1], "alt") if len(routes) > 1 else None
-        if alt and alt.travel_s >= main.travel_s:
-            alt = None
-        self._cache = {key: (main, alt)}
-        return main, alt
+        routes = [parse_tomtom(x, "main" if i == 0 else "alt") for i, x in enumerate(r.json().get("routes", []))]
+        self._cache = {key: routes}
+        return routes
+
+    async def routes(self, origin: LatLng, dest: LatLng, rerouted: bool = False):
+        rs = await self.all_routes(origin, dest)
+        main = rs[0]
+        alts = sorted(rs[1:], key=lambda a: a.travel_s)
+        return main, (alts[0] if alts and alts[0].travel_s < main.travel_s else None)
+
+
+def _osrm_maneuver(m: dict) -> str:
+    kind, mod = m.get("type", ""), m.get("modifier", "")
+    if kind in ("depart", "arrive"):
+        return kind.upper()
+    if "roundabout" in kind or kind == "rotary":
+        return "ROUNDABOUT_CROSS"
+    return {"left": "TURN_LEFT", "right": "TURN_RIGHT", "slight left": "KEEP_LEFT", "slight right": "KEEP_RIGHT",
+            "sharp left": "SHARP_LEFT", "sharp right": "SHARP_RIGHT", "uturn": "MAKE_UTURN"}.get(mod, "STRAIGHT")
 
 
 class OsrmProvider:
@@ -298,14 +344,20 @@ class OsrmProvider:
         r.raise_for_status()
         rr = r.json()["routes"][0]
         fake = {"coords": [[c[1], c[0]] for c in rr["geometry"]["coordinates"]],
-                "steps": [{"name": s["name"], "distance": s["distance"]} for l in rr["legs"] for s in l["steps"]]}
+                "steps": [{"name": s["name"], "distance": s["distance"],
+                           "maneuver": _osrm_maneuver(s["maneuver"])} for l in rr["legs"] for s in l["steps"]]}
         tt = DemoProvider._as_tomtom(fake, max(3.6 * rr["distance"] / max(rr["duration"], 1), 5), [])
         return parse_tomtom(tt, "main"), None
 
 
-def make_provider(client: httpx.AsyncClient):
-    if config.DEMO_MODE:
-        return DemoProvider()
+_demo_provider: Optional[DemoProvider] = None
+
+
+def make_provider(client: httpx.AsyncClient, mode: str = "drive"):
+    global _demo_provider
+    if mode == "demo":
+        _demo_provider = _demo_provider or DemoProvider()
+        return _demo_provider
     if config.TOMTOM_API_KEY:
         return TomTomProvider(client)
     log.warning("No TOMTOM_API_KEY: live mode runs without traffic (OSRM routing only)")

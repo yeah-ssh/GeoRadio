@@ -18,7 +18,7 @@ from .i18n import BCP47, norm_lang
 
 log = logging.getLogger("georadio.sarvam")
 
-# One consistent "radio host" voice per language (bulbul:v2 speakers; override in .env)
+# One consistent voice for Geo in every language (bulbul:v3 speakers; override in .env)
 SPEAKERS = {"en": config.SARVAM_TTS_SPEAKER, "hi": config.SARVAM_TTS_SPEAKER,
             "kn": config.SARVAM_TTS_SPEAKER, "ta": config.SARVAM_TTS_SPEAKER}
 
@@ -104,7 +104,7 @@ class Sarvam:
                    max_tokens: int = 400) -> Optional[dict]:
         if not config.USE_LLM:
             return None
-        body = {"model": config.SARVAM_LLM_MODEL, "messages": messages, "temperature": 0.3,
+        body = {"model": config.SARVAM_LLM_MODEL, "messages": messages, "temperature": 0.4,
                 "max_tokens": max_tokens}
         if tools:
             body["tools"] = tools

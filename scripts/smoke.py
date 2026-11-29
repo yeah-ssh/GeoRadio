@@ -55,6 +55,17 @@ async def main():
             await check("TomTom route + traffic", TomTomProvider(c).routes(SB, HSR))
         else:
             print("SKIP TomTom (no TOMTOM_API_KEY) -> live mode has no traffic; demo mode unaffected")
+        if config.TOMTOM_API_KEY:
+            from app.search import find_destination
+            from app.geocode import Geocoder
+            await check("TomTom search", find_destination(c, Geocoder(c), "Manyata Tech Park", SB))
+            r = await c.get(f"https://api.tomtom.com/traffic/map/4/tile/flow/relative0/14/11732/7576.png",
+                            params={"key": config.TOMTOM_API_KEY, "tileSize": 256})
+            print(("OK  " if r.status_code == 200 else "FAIL") + f" TomTom traffic tile              {r.status_code}")
+        from app.companies import Companies
+        from app.weather import Weather
+        await check("Company profile (Wikipedia+news)", Companies(c, News(c)).profile("Flipkart"))
+        await check("Weather (Open-Meteo)", Weather(c).at(SB))
         await check("OSRM route (keyless)", OsrmProvider(c).routes(SB, HSR))
         await check("Google News RSS", News(c).headlines("en", "Koramangala"))
         await check("POIs (local cache/Overpass)", Places(c).search("fuel", SB))

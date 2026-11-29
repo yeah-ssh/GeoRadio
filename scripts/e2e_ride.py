@@ -1,7 +1,11 @@
-"""Headless end-to-end ride: drives the real backend over WebSocket like the browser would.
+"""Headless end-to-end drive: talks to the real backend over WebSocket exactly like the browser.
 
-Usage: python scripts/e2e_ride.py [ws://localhost:8000/ws] [--reroute yes|no]
-Prints every spoken line so you can check the whole radio flow without a browser.
+Usage:
+  python scripts/e2e_ride.py demo  [ws://localhost:8000/ws]   # scripted Silk Board ride, simulated GPS
+  python scripts/e2e_ride.py drive [ws://localhost:8000/ws]   # live TomTom route Koramangala -> Manyata
+Prints every line Geo says and how the simulated driver answers, so the whole
+companion flow (traffic heads-up -> decline reroute -> "what do you want to hear?" -> follow-ups)
+can be checked without a phone.
 """
 import asyncio
 import json
@@ -10,8 +14,20 @@ import sys
 
 import websockets
 
+MODE = "drive" if "drive" in sys.argv[1:] else "demo"
 URL = next((a for a in sys.argv[1:] if a.startswith("ws")), "ws://localhost:8000/ws")
-REROUTE = "haan" if "--reroute" not in sys.argv or sys.argv[sys.argv.index("--reroute") + 1] == "yes" else "nahi"
+SPEEDUP = 8 if MODE == "demo" else 15
+
+# How the simulated driver answers each kind of question (in order, per question type)
+ANSWERS = {
+    "destination": ["take me to Manyata Tech Park"],
+    "reroute": ["nahi, isi raste pe chalo"],
+    "topic_choice": ["companies", "food please", "no thanks"],
+    "followup:companies": ["tell me more", "another one", "no"],
+    "followup:food": ["yes remind me"],
+    "followup:news": ["no"],
+    "followup:chat": ["no thanks"],
+}
 
 
 def hav(a, b):
@@ -22,71 +38,88 @@ def hav(a, b):
 
 async def main():
     async with websockets.connect(URL, max_size=2**24) as ws:
-        state = {"route": None, "cum": None, "m": 0.0, "said": [], "asked": False}
+        st = {"route": None, "cum": None, "m": 0.0, "said": [], "pos": [12.9352, 77.6245], "done": False}
+        used = {k: 0 for k in ANSWERS}
 
         async def send(m):
             await ws.send(json.dumps(m))
+
+        async def answer(m):
+            key = m["asks"] + (f":{m['topic']}" if m["asks"] == "followup" else "")
+            opts = ANSWERS.get(key, [])
+            if used.get(key, 0) >= len(opts):
+                return
+            text = opts[used[key]]
+            used[key] += 1
+            await asyncio.sleep(1.0)
+            print(f"        >> driver: {text}")
+            await send({"type": "utterance_text", "text": text, "lang": "en"})
 
         async def reader():
             async for raw in ws:
                 m = json.loads(raw)
                 if m["type"] == "say":
-                    state["said"].append(m)
-                    print(f"  [{m['kind']:>8} P{m['priority']}] {m['text']}" + ("  (audio)" if m.get("audio") else ""))
-                    await asyncio.sleep(0.3)
+                    st["said"].append(m)
+                    tag = f"{m['kind']}/{m['asks']}" if m.get("asks") else m["kind"]
+                    print(f"  GEO [{tag:>22}] {m['text']}" + ("  (voice)" if m.get("audio") else ""))
+                    await asyncio.sleep(0.4)
                     await send({"type": "say_done", "id": m["id"], "completed": True})
-                    if m.get("expect_reply") and m["kind"] == "traffic" and not state["asked"]:
-                        state["asked"] = True
-                        print(f"  >> rider: {REROUTE}")
-                        await send({"type": "utterance_text", "text": REROUTE, "lang": "hi"})
+                    if m.get("asks"):
+                        asyncio.create_task(answer(m))
                 elif m["type"] == "route":
+                    if not m.get("main"):
+                        continue
                     pts = m["main"]["points"]
                     cum = [0.0]
                     for i in range(1, len(pts)):
                         cum.append(cum[-1] + hav(pts[i - 1], pts[i]))
-                    if state["route"] is not None:
-                        pos = state["pos"]
-                        state["m"] = cum[min(range(len(pts)), key=lambda i: hav(pos, pts[i]))]
-                        print("  ~~ route switched, now", m["main"]["length_m"], "m")
-                    state.update(route=m["main"], cum=cum)
+                    st["m"] = cum[min(range(len(pts)), key=lambda i: hav(st["pos"], pts[i]))]
+                    print(f"  ~~ route {m['main']['length_m']} m, {len(m['main']['jams'])} slow sections, "
+                          f"alt={'yes' if m.get('alt') else 'no'}{' (rerouted)' if m.get('rerouted') else ''}")
+                    st.update(route=m["main"], cum=cum)
                 elif m["type"] == "hello":
-                    state["pos"] = m.get("demo", {}).get("start")
-                    print("features:", m["features"])
+                    if m.get("demo"):
+                        st["pos"] = m["demo"]["start"]
+                    print("hello:", m["mode"], m["features"])
+                elif m["type"] == "nav" and m.get("next") and not st.get("nav_shown"):
+                    st["nav_shown"] = True
+                    print("  ~~ nav banner:", m["next"], "eta", m["eta_min"], "min")
+                elif m["type"] == "arrived":
+                    st["done"] = True
+                elif m["type"] == "transcript":
+                    pass
 
         task = asyncio.create_task(reader())
-        await send({"type": "hello", "user_id": "e2e-test", "lang": "hi"})
+        await send({"type": "hello", "user_id": f"e2e-{MODE}", "lang": "en", "mode": MODE})
         await asyncio.sleep(0.5)
-        await send({"type": "start_ride", "lat": state["pos"][0], "lng": state["pos"][1]})
-        await asyncio.sleep(2)
-        script = {8: ("office pahunchne mein kitna time lagega?", "hi"),
-                  22: ("Where's the nearest petrol pump?", "en"),
-                  40: ("play tech news", "en"),
-                  48: ("skip this", "en"),
-                  55: ("kuch halka bajao", "hi"),
-                  62: ("ಹತ್ತಿರದ ಎಟಿಎಂ ಎಲ್ಲಿ?", "kn"),
-                  70: ("I love cricket", "en"),
-                  76: ("what do you know about me", "en")}
-        for step in range(400):
-            r = state["route"]
+        await send({"type": "location", "lat": st["pos"][0], "lng": st["pos"][1], "speed_kmh": 0, "accuracy": 10})
+        if MODE == "demo":
+            await send({"type": "start_demo", "start": st["pos"]})
+        else:
+            await send({"type": "ready"})
+        extra = {60: "Hey Geo, how long till we reach?", 140: "is there a petrol pump on the way?",
+                 220: "what's the weather like there?"} if MODE == "drive" else {}
+        for step in range(900):
+            r = st["route"]
             if r:
-                jam = next((j for j in r["jams"] if j[0] <= state["m"] < j[1]), None)
-                kmh = jam[2] if jam else 28
-                state["m"] = min(r["length_m"], state["m"] + kmh / 3.6 * 8)  # 8x speed, 1 tick/s
-                pts, cum = r["points"], state["cum"]
-                i = next((k for k in range(len(cum)) if cum[k] >= state["m"]), len(cum) - 1)
-                state["pos"] = pts[i]
-                await send({"type": "location", "lat": pts[i][0], "lng": pts[i][1], "speed_kmh": kmh, "heading": 90})
-            if step in script:
-                text, lang = script[step]
-                print(f"  >> rider ({lang}): {text}")
-                await send({"type": "utterance_text", "text": text, "lang": lang})
+                jam = next((j for j in r["jams"] if j[0] <= st["m"] < j[1]), None)
+                kmh = max(jam[2], 2) if jam else 28
+                st["m"] = min(r["length_m"], st["m"] + kmh / 3.6 * SPEEDUP * 0.25)
+                pts, cum = r["points"], st["cum"]
+                i = next((k for k in range(len(cum)) if cum[k] >= st["m"]), len(cum) - 1)
+                st["pos"] = pts[i]
+                await send({"type": "location", "lat": pts[i][0], "lng": pts[i][1], "speed_kmh": kmh,
+                            "heading": 0, "accuracy": 8})
+            if step in extra:
+                print(f"        >> driver: {extra[step]}")
+                await send({"type": "utterance_text", "text": extra[step], "lang": "en"})
             await asyncio.sleep(0.25)
-            if r and state["m"] >= r["length_m"]:
-                await asyncio.sleep(2)
+            if st["done"] or (r and st["m"] >= r["length_m"]):
+                await asyncio.sleep(3)
                 break
         task.cancel()
-        kinds = [s["kind"] for s in state["said"]]
-        print("\nSUMMARY kinds:", {k: kinds.count(k) for k in set(kinds)})
+        kinds = [f"{s['kind']}/{s.get('asks') or '-'}" for s in st["said"]]
+        print("\nSUMMARY:", {k: kinds.count(k) for k in dict.fromkeys(kinds)})
 
 
 asyncio.run(main())

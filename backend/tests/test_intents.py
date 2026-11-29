@@ -1,6 +1,6 @@
 import pytest
 
-from app.intents import classify, yes_no
+from app.intents import choose, classify, wants_another, wants_more, yes_no
 
 
 @pytest.mark.parametrize("text,expected", [
@@ -22,11 +22,14 @@ def test_yes_no(text, expected):
     ("koi accha dosa milega aage?", "nearby", {"category": "dosa"}),
     ("play tech news", "news", {"topic": "tech"}),
     ("cricket ki khabar sunao", "news", {"topic": "cricket"}),
-    ("something lighter", "lighter", {}),
-    ("kuch halka bajao", "lighter", {}),
     ("skip this", "skip", {}),
     ("अगला", "skip", {}),
-    ("just music please", "music_only", {}),
+    ("please be quiet", "quiet", {}),
+    ("chup raho yaar", "quiet", {}),
+    ("Hey Geo, take me to Manyata Tech Park", "destination", {"query": "Manyata Tech Park"}),
+    ("what companies are around here", "companies", {}),
+    ("will it rain on the way", "weather", {}),
+    ("stop navigation", "stop_nav", {}),
     ("I don't like politics news about cricket", "dislike", {"topic": "cricket"}),
     ("I love tech", "like", {"topic": "tech"}),
     ("what do you know about me", "profile", {}),
@@ -42,4 +45,19 @@ def test_classify(text, name, extra):
 
 
 def test_unknown_goes_to_llm():
-    assert classify("tell me a joke about bangalore weather") is None
+    assert classify("tell me a joke about bangalore") is None
+    assert classify("what is Flipkart building these days") is None
+
+
+@pytest.mark.parametrize("text,expected", [
+    ("companies", "companies"), ("tell me about tech companies", "companies"), ("ಕಂಪನಿಗಳ ಬಗ್ಗೆ ಹೇಳು", "companies"),
+    ("I'm hungry", "food"), ("sure, food", "food"), ("खाना", "food"), ("சாப்பாடு", "food"),
+    ("news please", "news"), ("ಸುದ್ದಿ", "news"), ("hmm not sure", None),
+])
+def test_companion_choice(text, expected):
+    assert choose(text) == expected
+
+
+def test_followup_words():
+    assert wants_another("tell me another one") and wants_another("koi aur") and not wants_another("okay")
+    assert wants_more("tell me more") and wants_more("aur batao") and not wants_more("no")

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # One-command start: creates the venv on first run, then serves http://localhost:8000
-# Usage: ./run.sh            (demo mode)
-#        ./run.sh --tunnel   (also opens a free HTTPS tunnel so you can use it on your phone)
+# Usage: ./run.sh            (http://localhost:8000; Drive + Demo tabs)
+#        ./run.sh --tunnel   (also opens a free HTTPS tunnel: phones need HTTPS for GPS + mic)
 set -euo pipefail
 cd "$(dirname "$0")/backend"
 if [ ! -d .venv ]; then
@@ -11,6 +11,6 @@ fi
 [ -f ../.env ] || cp ../.env.example ../.env
 if [ "${1:-}" = "--tunnel" ]; then
   command -v cloudflared >/dev/null || { echo "install cloudflared: brew install cloudflared"; exit 1; }
-  (sleep 2 && cloudflared tunnel --url http://localhost:8000 2>&1 | grep -o 'https://[a-z0-9-]*\.trycloudflare\.com' | head -1 | sed 's/^/Phone URL: /') &
+  (sleep 2 && cloudflared tunnel --url http://localhost:8000 2>&1 | grep --line-buffered -o 'https://[a-z0-9-]*\.trycloudflare\.com' | head -1 | sed 's/^/Phone URL: /') &
 fi
 exec .venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 8000

@@ -29,6 +29,11 @@ export class Mic {
   }
 
   stop() { this.active && this.active.stop(); }
+
+  // Hand the microphone back (so the "Hey Geo" listener can use it again)
+  release() {
+    if (this.stream) { this.stream.getTracks().forEach((t) => t.stop()); this.stream = null; }
+  }
   cancel() { this.active && this.active.cancel(); }
 
   async _record({ auto = true, maxMs = 9000, noSpeechMs = 5000, onLevel = () => {} }) {

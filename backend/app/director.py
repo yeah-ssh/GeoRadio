@@ -1,11 +1,10 @@
-"""Radio Director: owns the spoken timeline for one ride.
+"""Director: owns Geo's spoken timeline for one drive, so it never talks over itself.
 
 Priorities (lower = more urgent):
-  P0 safety / traffic alert / turn cue / reroute prompt   -> interrupts any speech
-  P1 answer to the rider's question                       -> interrupts filler speech
-  P2 hyperlocal spot (POI, event)                         -> waits for a gap
-  P3 programme segment (news brief)                       -> waits for a gap
-Music (P4) is the client's continuous bed; it is ducked whenever an item plays.
+  P0 traffic alert / turn cue / reroute question     -> interrupts any speech
+  P1 answer to the driver                            -> interrupts suggestions
+  P2 companion suggestion ("want to hear about ...") -> waits for a quiet gap
+  P3 background content                              -> waits for a gap
 """
 from __future__ import annotations
 

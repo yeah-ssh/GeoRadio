@@ -1,274 +1,354 @@
-import { RadioAudio } from "./audio.js";
+// Geo web client: real map + live GPS + "Hey Geo" + Geo's voice. Two tabs:
+//   Drive: your real location (watchPosition), real destinations, TomTom live traffic.
+//   Demo:  the same app on a simulated GPS drive through Silk Board's rush-hour jam.
+import { GeoMap, cumulative, pointAt, bearing } from "./map.js";
 import { Mic } from "./mic.js";
+import { Speaker } from "./speaker.js";
+import { WakeListener } from "./voice.js";
 
 const $ = (id) => document.getElementById(id);
-const audio = new RadioAudio();
-const mic = new Mic();
 const S = {
-  ws: null, features: {}, lang: localStorage.lang || "en", userId: localStorage.uid || crypto.randomUUID(),
-  mode: "replay", started: false, route: null, cum: [], mult: 5, paused: false,
-  replay: { m: 0, waiting: true, timer: null }, pos: null, speed: 0, heading: 0, pendingReply: false,
+  mode: "drive", lang: localStorage.getItem("geo.lang") || "en", features: {}, ws: null, started: false,
+  pos: null, fix: null, lastSent: 0, readySent: false, route: null, cum: null, navOn: false,
+  speaking: false, capturing: false, lastHeadingPos: null, heading: null, watchId: null, wakeLock: null,
+  sim: { on: false, paused: false, x: 6, m: 0, timer: null },
 };
-localStorage.uid = S.userId;
+const user = localStorage.getItem("geo.user") || (crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2));
+localStorage.setItem("geo.user", user);
 $("lang").value = S.lang;
 
-// ------------------------------------------------------------------ map
-const map = L.map("map", { zoomControl: false, attributionControl: true }).setView([12.9177, 77.6233], 14);
-L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
-  maxZoom: 19, attribution: "© OpenStreetMap contributors" }).addTo(map);
-const rider = L.marker([12.9177, 77.6233], { icon: L.divIcon({ className: "", html: '<div class="rider"></div>', iconSize: [18, 18] }) }).addTo(map);
-const layers = { main: null, jams: L.layerGroup().addTo(map), alt: null, pois: L.layerGroup().addTo(map) };
+const map = new GeoMap($("map"), {
+  trafficTiles: true,
+  onUserPan: () => { $("btnCenter").hidden = false; },
+});
+const speaker = new Speaker();
+const mic = new Mic();
+const wake = new WakeListener({
+  onWake: () => capture({ reply: false }),
+  onCommand: (text, lang) => { speaker.earcon("done"); sendText(text, lang); setTimeout(() => resumeWake(), 600); },
+  onState: (st) => { if (!S.capturing && !S.speaking) setGeo(st === "denied" ? "idle" : "waiting"); },
+});
 
-function hav(a, b) {
-  const R = 6371000, r = Math.PI / 180;
-  const dp = (b[0] - a[0]) * r, dl = (b[1] - a[1]) * r;
-  const h = Math.sin(dp / 2) ** 2 + Math.cos(a[0] * r) * Math.cos(b[0] * r) * Math.sin(dl / 2) ** 2;
-  return 2 * R * Math.asin(Math.sqrt(h));
+// ------------------------------------------------------------------ UI state
+const STATUS = {
+  idle: () => (wake.supported ? "Tap the orb to talk" : "Tap the orb to talk"),
+  waiting: () => "Say “Hey Geo”",
+  listening: () => "Listening…",
+  thinking: () => "Thinking…",
+  speaking: () => "Geo",
+};
+function setGeo(state) {
+  document.body.dataset.geo = state;
+  $("status").textContent = STATUS[state] ? STATUS[state]() : "Geo";
 }
-function bearing(a, b) {
-  const r = Math.PI / 180, y = Math.sin((b[1] - a[1]) * r) * Math.cos(b[0] * r);
-  const x = Math.cos(a[0] * r) * Math.sin(b[0] * r) - Math.sin(a[0] * r) * Math.cos(b[0] * r) * Math.cos((b[1] - a[1]) * r);
-  return (Math.atan2(y, x) / r + 360) % 360;
-}
-const cumulative = (pts) => pts.reduce((acc, p, i) => (acc.push(i ? acc[i - 1] + hav(pts[i - 1], p) : 0), acc), []);
-function pointAt(pts, cum, m) {
-  if (m <= 0) return pts[0];
-  for (let i = 1; i < pts.length; i++) if (cum[i] >= m) {
-    const t = (m - cum[i - 1]) / Math.max(cum[i] - cum[i - 1], 1e-6), a = pts[i - 1], b = pts[i];
-    return [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])];
-  }
-  return pts[pts.length - 1];
-}
-function slice(pts, cum, a, b) {
-  const out = [pointAt(pts, cum, a)];
-  for (let i = 0; i < pts.length; i++) if (cum[i] > a && cum[i] < b) out.push(pts[i]);
-  out.push(pointAt(pts, cum, b));
-  return out;
-}
-function nearestM(pts, cum, p) {
-  let best = 0, bd = Infinity;
-  pts.forEach((q, i) => { const d = hav(p, q); if (d < bd) { bd = d; best = i; } });
-  return cum[best];
+const fmtDist = (m) => (m >= 1000 ? `${(m / 1000).toFixed(m >= 10000 ? 0 : 1)} km` : `${m < 100 ? Math.max(10, Math.round(m / 10) * 10) : Math.round(m / 50) * 50} m`);
+
+const ARROW_ROT = { TURN_LEFT: -90, TURN_RIGHT: 90, KEEP_LEFT: -40, KEEP_RIGHT: 40, BEAR_LEFT: -40, BEAR_RIGHT: 40,
+  SHARP_LEFT: -135, SHARP_RIGHT: 135, MOTORWAY_EXIT_LEFT: -40, MOTORWAY_EXIT_RIGHT: 40 };
+function arrowSvg(man = "STRAIGHT") {
+  if (man.startsWith("ARRIVE")) return '<svg viewBox="0 0 24 24"><path d="M6 21V4m0 0h11l-2.5 4L17 12H6" fill="none" stroke="#fff" stroke-width="2.2" stroke-linejoin="round"/></svg>';
+  if (man.includes("UTURN")) return '<svg viewBox="0 0 24 24"><path d="M8 21V9a5 5 0 0110 0v4m0 0l-3-3m3 3l3-3" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  if (man.startsWith("ROUNDABOUT")) return '<svg viewBox="0 0 24 24"><circle cx="12" cy="10" r="4.5" fill="none" stroke="#fff" stroke-width="2.2"/><path d="M12 21v-6.5M15.5 6.8L19 3.5m0 0h-4m4 0v4" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round"/></svg>';
+  const rot = ARROW_ROT[man] || 0;
+  return `<svg viewBox="0 0 24 24"><g transform="rotate(${rot} 12 12)"><path d="M12 20V5m0 0l-6 6m6-6l6 6" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></g></svg>`;
 }
 
-function drawRoute(msg) {
-  const r = msg.main;
-  S.route = r; S.cum = cumulative(r.points);
-  if (layers.main) layers.main.remove();
-  if (layers.alt) { layers.alt.remove(); layers.alt = null; }
-  layers.jams.clearLayers();
-  layers.main = L.polyline(r.points, { color: "#59a6ff", weight: 6, opacity: .85 }).addTo(map);
-  r.jams.forEach(([a, b, kmh]) => L.polyline(slice(r.points, S.cum, a, b),
-    { color: kmh < 8 ? "#ff5a52" : "#ffb547", weight: 8, opacity: .95 }).addTo(layers.jams));
-  if (msg.alt) layers.alt = L.polyline(msg.alt.points, { color: "#3ddc97", weight: 5, opacity: .8, dashArray: "8 8" }).addTo(map);
-  if (S.pos) S.replay.m = nearestM(r.points, S.cum, S.pos);
-  if (!msg.rerouted) map.fitBounds(layers.main.getBounds(), { padding: [40, 40] });
-  if (msg.rerouted) { toast("Route switched: green route is now active"); $("jamcard").classList.add("hidden"); }
+function setNav(on) {
+  S.navOn = on;
+  $("searchForm").hidden = on;
+  $("banner").hidden = !on;
+  $("trip").hidden = !on;
+  $("btnOverview").hidden = !on;
+  map.navigating = on;
+}
+
+const CHIP_SETS = {
+  reroute: [["Yes, switch", "yes", true], ["Stay on this route", "no"]],
+  "followup:companies": [["Tell me more", "tell me more", true], ["Another company", "another company"], ["Food instead", "food"], ["No thanks", "no thanks"]],
+  "followup:food": [["Remind me", "yes remind me", true], ["Another place", "another one"], ["Companies instead", "companies"], ["No thanks", "no thanks"]],
+  "followup:news": [["More news", "more news", true], ["Companies", "companies"], ["Food", "food"], ["No thanks", "no thanks"]],
+};
+const TOPIC_LABEL = { companies: "🏢 Companies", food: "🍽 Food", news: "📰 Local news" };
+function setChips(msg) {
+  const box = $("chips");
+  box.innerHTML = "";
+  if (!msg || !msg.asks) return;
+  let set = CHIP_SETS[msg.asks === "followup" ? `followup:${msg.topic}` : msg.asks];
+  if (msg.asks === "topic_choice") set = [...(msg.options || ["companies", "food", "news"]).map((o, i) => [TOPIC_LABEL[o] || o, o, i === 0]), ["Not now", "no thanks"]];
+  if (msg.asks === "destination") set = [["🏢 Office", "office"], ["🏠 Home", "home"]].filter(() => S.mode === "demo");
+  (set || []).forEach(([label, text, primary]) => {
+    const b = document.createElement("button");
+    b.className = "chip" + (primary ? " primary" : "");
+    b.textContent = label;
+    b.onclick = () => { mic.cancel(); sendText(text, "en"); box.innerHTML = ""; };
+    box.appendChild(b);
+  });
 }
 
 // ------------------------------------------------------------------ socket
-function connectWS() {
+function connect() {
   const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`);
   S.ws = ws;
-  ws.onopen = () => send({ type: "hello", user_id: S.userId, lang: S.lang });
+  ws.onopen = () => {
+    send({ type: "hello", user_id: user, lang: S.lang, mode: S.mode });
+    if (S.fix) send({ type: "location", ...S.fix });
+  };
   ws.onmessage = (e) => onMessage(JSON.parse(e.data));
-  ws.onclose = () => { toast("Reconnecting…"); setTimeout(connectWS, 1500); };
+  ws.onclose = () => { setTimeout(connect, 1500); };
 }
-const send = (m) => S.ws && S.ws.readyState === 1 && S.ws.send(JSON.stringify(m));
+function send(m) { if (S.ws && S.ws.readyState === 1) S.ws.send(JSON.stringify(m)); }
+function sendText(text, lang) {
+  if (!text || !text.trim()) return;
+  $("youLine").textContent = text;
+  send({ type: "utterance_text", text, lang: lang || S.lang });
+  setGeo("thinking");
+}
 
 async function onMessage(m) {
   switch (m.type) {
     case "hello":
-      S.features = m.features; renderChips();
+      S.features = m.features;
       mic.setMode(m.features.sarvam_voice);
-      if (m.demo) { S.pos = m.demo.start; rider.setLatLng(S.pos); }
-      if (S.started) send({ type: "start_ride", lat: S.pos?.[0], lng: S.pos?.[1] }); // reconnect
+      map.setTraffic(m.features.live_traffic && $("btnTraffic").classList.contains("on"));
+      $("btnTraffic").hidden = !m.features.live_traffic;
+      if (m.mode === "demo" && S.started && S.mode === "demo") startDemo(m.demo);
+      if (m.mode === "drive" && S.started && S.fix && !S.readySent) { S.readySent = true; send({ type: "ready" }); }
       break;
-    case "route": drawRoute(m); break;
+    case "route":
+      if (!m.main) { S.route = null; map.setRoute(null); setNav(false); break; }
+      const firstRoute = !S.navOn;
+      S.route = m.main; S.cum = cumulative(m.main.points);
+      await map.setRoute(m.main, m.alt, m.dest);
+      setNav(true);
+      if (S.sim.on) S.sim.m = nearestOffset(S.route.points, S.cum, S.pos);
+      if (firstRoute) { map.overview(m.main); setTimeout(() => map.recenter(), 3500); }
+      break;
+    case "nav": updateNav(m); break;
     case "say": await onSay(m); break;
-    case "stop_say": audio.stopSay(m.id); break;
-    case "music":
-      if (m.action === "play") audio.playMusic(m.mood);
-      else if (m.action === "mood") audio.setMood(m.mood);
-      else if (m.action === "next") audio.newTrack();
-      $("eq").classList.add("playing");
+    case "stop_say": speaker.stop(m.id); break;
+    case "transcript": if (m.who === "you") $("youLine").textContent = m.text; break;
+    case "thinking": if (!S.speaking) setGeo("thinking"); break;
+    case "poi": map.addPoi(m.place); break;
+    case "locality": $("where").textContent = [m.road, m.name].filter(Boolean).join(" · "); break;
+    case "arrived":
+      setTimeout(() => { setNav(false); map.setRoute(null); }, 6000);
+      if (S.sim.on) stopSim();
       break;
-    case "volume": audio.setVolume(audio.volume + m.delta); break;
-    case "transcript": log(m.who, m.text, m.kind); break;
-    case "poi":
-      layers.pois.clearLayers();
-      L.marker([m.place.lat, m.place.lng], { icon: L.divIcon({ className: "", html: '<div class="poi-pin">📍</div>', iconSize: [22, 22] }) })
-        .bindTooltip(m.place.name).addTo(layers.pois);
-      break;
-    case "stt_unavailable":
-      mic.setMode(false); toast("Sarvam STT unavailable, switched to browser speech recognition"); break;
-    case "ride_end": S.replay.paused = true; break;
-    case "locality": $("freq-loc").textContent = m.name; break;
+    case "stt_unavailable": mic.setMode(false); break;
   }
 }
 
+function updateNav(n) {
+  const nx = n.next;
+  $("bArrow").innerHTML = arrowSvg(nx ? nx.maneuver : "STRAIGHT");
+  $("bDist").textContent = nx ? fmtDist(nx.dist_m) : fmtDist(n.remaining_m);
+  $("bStreet").textContent = nx ? (nx.street || nx.message || "Continue") : (n.street || n.dest || "");
+  $("tEta").textContent = n.eta_min;
+  $("tArrive").textContent = n.arrive_at;
+  $("tKm").textContent = (n.remaining_m / 1000).toFixed(1);
+  $("tDelay").textContent = n.delay_min;
+  $("tDelayBox").classList.toggle("bad", n.delay_min >= 5);
+}
+
+// ------------------------------------------------------------------ Geo speaking / listening
 async function onSay(m) {
-  caption("radio", m.text, m.kind);
-  $("eq").classList.add("ducked");
-  if (m.kind === "traffic") showJam(m.text);
-  const res = await audio.say(m);
-  $("eq").classList.remove("ducked");
+  wake.pause();
+  mic.cancel();
+  S.speaking = true;
+  setGeo("speaking");
+  $("geoLine").textContent = m.text;
+  setChips(m);
+  const res = await speaker.say(m);
+  S.speaking = false;
   send({ type: "say_done", id: m.id, completed: res.completed });
-  if (m.kind === "greeting" && S.replay.waiting) { S.replay.waiting = false; }
-  if (res.completed && m.expect_reply) listen({ auto: true, noSpeechMs: 6000 });
+  if (m.expect_reply && res.completed) capture({ reply: true });
+  else if (!S.capturing) resumeWake();
 }
 
-// ------------------------------------------------------------------ ride (replay / GPS)
-function startReplay() {
-  S.replay.timer = setInterval(() => {
-    if (!S.route || S.replay.waiting || S.paused || S.replay.paused) return;
-    const r = S.route;
-    const jam = r.jams.find(([a, b]) => S.replay.m >= a && S.replay.m < b);
-    const kmh = jam ? jam[2] : 28;
-    S.replay.m = Math.min(r.length_m, S.replay.m + (kmh / 3.6) * S.mult * 0.5);
-    const p = pointAt(r.points, S.cum, S.replay.m), ahead = pointAt(r.points, S.cum, S.replay.m + 20);
-    updatePos(p, kmh, bearing(p, ahead));
-  }, 500);
+function resumeWake() {
+  if (S.speaking || S.capturing) return;
+  setGeo(wake.supported && wake.enabled ? "waiting" : "idle");
+  wake.resume();
 }
 
-function startGPS() {
-  if (!navigator.geolocation) return toast("No GPS available in this browser");
-  let last = 0;
-  navigator.geolocation.watchPosition((g) => {
-    const p = [g.coords.latitude, g.coords.longitude];
-    const kmh = g.coords.speed != null ? g.coords.speed * 3.6 : (S.pos ? hav(S.pos, p) / Math.max((Date.now() - last) / 1000, 1) * 3.6 : 0);
-    last = Date.now();
-    updatePos(p, kmh, g.coords.heading ?? (S.pos ? bearing(S.pos, p) : 0));
-  }, () => toast("Location permission needed"), { enableHighAccuracy: true, maximumAge: 1000 });
-}
-
-let lastSent = 0;
-function updatePos(p, kmh, heading) {
-  S.pos = p; S.speed = kmh; S.heading = heading;
-  rider.setLatLng(p);
-  if (!map.getBounds().pad(-0.25).contains(p)) map.panTo(p);
-  $("spd-v").innerHTML = `${Math.round(kmh)}<small> km/h</small>`;
-  if (S.route) {
-    const left = Math.max(0, S.route.length_m - nearestM(S.route.points, S.cum, p));
-    $("left-v").textContent = left > 950 ? `${(left / 1000).toFixed(1)} km` : `${Math.round(left)} m`;
-    const jam = S.route.jams.find(([a, b]) => nearestM(S.route.points, S.cum, p) < b);
-    if (!jam) $("jamcard").classList.add("hidden");
-  }
-  if (Date.now() - lastSent > 900) {
-    lastSent = Date.now();
-    send({ type: "location", lat: p[0], lng: p[1], speed_kmh: kmh, heading });
-  }
-}
-
-// ------------------------------------------------------------------ talk
-async function listen(opts = {}) {
-  if (mic.listening) { mic.stop(); return; }
-  if (mic.mode === "none") { toast("No speech input in this browser. Type below instead."); $("typed").focus(); return; }
-  audio.stopSay();
-  audio.duck(true);
-  audio.beep(880);
-  $("talk").classList.add("listening"); $("talk-l").textContent = "LISTENING";
+// Record one utterance: after "Hey Geo", after Geo asks a question (no wake word needed), or on orb tap.
+async function capture({ reply }) {
+  if (S.capturing) return;
+  S.capturing = true;
+  wake.pause();
+  speaker.earcon("listen");
+  setGeo("listening");
+  await new Promise((r) => setTimeout(r, 180)); // don't record our own earcon
   let res = null;
   try {
-    res = await mic.listen({ lang: S.lang, auto: opts.auto !== false, noSpeechMs: opts.noSpeechMs || 5000,
-      onLevel: (rms) => { $("ring").style.transform = `scale(${1 + Math.min(rms * 8, 0.35)})`; } });
-  } catch (e) { toast("Microphone blocked: " + e.message); }
-  $("talk").classList.remove("listening"); $("talk-l").textContent = "HOLD TO TALK"; $("ring").style.transform = "";
-  audio.beep(660);
-  audio.duck(false);
-  if (!res) return;
-  if (res.wav) { send({ type: "utterance_audio", audio: res.wav }); caption("you", "…"); }
-  else if (res.text) send({ type: "utterance_text", text: res.text, lang: res.lang });
+    res = await mic.listen({ lang: S.lang, auto: true, maxMs: 9000, noSpeechMs: reply ? 6500 : 5000 });
+  } catch (e) {
+    console.warn("mic", e);
+  }
+  mic.release();
+  S.capturing = false;
+  if (res && res.wav) { setGeo("thinking"); send({ type: "utterance_audio", audio: res.wav, lang: S.lang }); }
+  else if (res && res.text) sendText(res.text, res.lang);
+  else { resumeWake(); return; }
+  setTimeout(() => { if (!S.speaking && !S.capturing) resumeWake(); }, 9000);
 }
 
-let pressAt = 0;
-$("talk").addEventListener("pointerdown", (e) => { e.preventDefault(); pressAt = Date.now(); listen({ auto: true }); });
-$("talk").addEventListener("pointerup", () => { if (Date.now() - pressAt > 450 && mic.listening) mic.stop(); }); // hold = push-to-talk, tap = auto end
-document.addEventListener("keydown", (e) => { if (e.code === "Space" && document.activeElement.tagName !== "INPUT" && !e.repeat) { e.preventDefault(); pressAt = Date.now(); listen({ auto: true }); } });
-document.addEventListener("keyup", (e) => { if (e.code === "Space" && document.activeElement.tagName !== "INPUT" && Date.now() - pressAt > 450 && mic.listening) mic.stop(); });
-$("skip").onclick = () => send({ type: "skip" });
-$("lang").onchange = (e) => { S.lang = localStorage.lang = e.target.value; send({ type: "set_lang", lang: S.lang }); };
-$("typebox").onsubmit = (e) => {
-  e.preventDefault();
-  const v = $("typed").value.trim(); if (!v) return;
-  send({ type: "utterance_text", text: v, lang: S.lang }); $("typed").value = "";
+$("orb").onclick = () => {
+  speaker.unlock();
+  if (S.speaking) { speaker.stop(); send({ type: "barge_in" }); S.speaking = false; capture({ reply: false }); return; }
+  if (S.capturing) { mic.stop(); return; }
+  capture({ reply: false });
 };
-document.querySelectorAll(".sim [data-x]").forEach((b) => b.onclick = () => {
-  S.mult = +b.dataset.x; document.querySelectorAll(".sim [data-x]").forEach((x) => x.classList.toggle("on", x === b));
+
+// ------------------------------------------------------------------ live GPS (Drive)
+function onFix(p) {
+  const c = p.coords;
+  const pos = [c.latitude, c.longitude];
+  let heading = c.heading != null && !Number.isNaN(c.heading) && (c.speed || 0) > 1 ? c.heading : null;
+  if (heading == null && S.lastHeadingPos) {
+    const moved = Math.hypot((pos[0] - S.lastHeadingPos[0]) * 111000, (pos[1] - S.lastHeadingPos[1]) * 108000);
+    if (moved > 8) { heading = bearing(S.lastHeadingPos, pos); S.lastHeadingPos = pos; }
+  } else if (!S.lastHeadingPos) S.lastHeadingPos = pos;
+  if (heading != null) S.heading = heading;
+  const kmh = c.speed != null && c.speed >= 0 ? c.speed * 3.6 : 0;
+  pushLocation(pos, S.heading, kmh, c.accuracy);
+}
+
+function pushLocation(pos, heading, kmh, accuracy = 10) {
+  if (!S.pos && /GPS|Finding|denied/.test($("where").textContent)) $("where").textContent = "";
+  S.pos = pos;
+  S.fix = { lat: pos[0], lng: pos[1], heading, speed_kmh: Math.round(kmh * 10) / 10, accuracy };
+  map.setPosition(pos[0], pos[1], heading, kmh);
+  const now = performance.now();
+  if (now - S.lastSent > (S.sim.on ? 240 : 900)) { S.lastSent = now; send({ type: "location", ...S.fix }); }
+  if (S.mode === "drive" && S.started && !S.readySent && S.features.default_mode !== undefined) {
+    S.readySent = true; send({ type: "ready" });
+  }
+}
+
+function startGps() {
+  if (!navigator.geolocation || S.watchId != null) return;
+  S.watchId = navigator.geolocation.watchPosition(onFix, (e) => {
+    if (!S.pos || e.code === 1) $("where").textContent = e.code === 1 ? "Location permission denied" : "Waiting for GPS…";
+  }, { enableHighAccuracy: true, maximumAge: 1000, timeout: 20000 });
+}
+function stopGps() { if (S.watchId != null) navigator.geolocation.clearWatch(S.watchId); S.watchId = null; }
+
+async function keepAwake() {
+  try { if ("wakeLock" in navigator && !S.wakeLock) { S.wakeLock = await navigator.wakeLock.request("screen"); S.wakeLock.onrelease = () => { S.wakeLock = null; }; } } catch {}
+}
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && S.started) { keepAwake(); resumeWake(); } });
+
+// ------------------------------------------------------------------ simulated GPS (Demo)
+function nearestOffset(pts, cum, pos) {
+  if (!pos) return 0;
+  let best = 0, bd = Infinity;
+  pts.forEach((p, i) => { const d = (p[0] - pos[0]) ** 2 + (p[1] - pos[1]) ** 2; if (d < bd) { bd = d; best = i; } });
+  return cum[best];
+}
+function startDemo(demo) {
+  stopSim();
+  map.clearPois();
+  S.sim = { ...S.sim, on: true, paused: false, m: 0 };
+  S.route = null;
+  const start = demo ? demo.start : [12.9166, 77.6101];
+  pushLocation(start, 90, 0);
+  send({ type: "start_demo", start });
+  $("demoPlay").textContent = "❚❚";
+  let last = performance.now();
+  S.sim.timer = setInterval(() => {
+    const now = performance.now(), dt = (now - last) / 1000; last = now;
+    const r = S.route;
+    if (!r || S.sim.paused) return;
+    const jam = r.jams.find(([a, b]) => S.sim.m >= a && S.sim.m < b);
+    const kmh = jam ? Math.max(jam[2], 2.5) : 26;
+    S.sim.m = Math.min(r.length_m, S.sim.m + (kmh / 3.6) * S.sim.x * dt);
+    const p = pointAt(r.points, S.cum, S.sim.m), ahead = pointAt(r.points, S.cum, S.sim.m + 15);
+    pushLocation(p, bearing(p, ahead), kmh);
+    if (S.sim.m >= r.length_m) stopSim();
+  }, 120);
+}
+function stopSim() { clearInterval(S.sim.timer); S.sim.on = false; }
+
+$("demoPlay").onclick = () => { S.sim.paused = !S.sim.paused; $("demoPlay").textContent = S.sim.paused ? "▶" : "❚❚"; };
+$("demoRestart").onclick = () => { speaker.stop(); send({ type: "hello", user_id: user, lang: S.lang, mode: "demo" }); };
+document.querySelectorAll(".speed").forEach((b) => b.onclick = () => {
+  document.querySelectorAll(".speed").forEach((x) => x.classList.remove("active"));
+  b.classList.add("active"); S.sim.x = Number(b.dataset.x);
 });
-$("pause").onclick = () => { S.paused = !S.paused; $("pause").textContent = S.paused ? "▶" : "⏸"; };
 
-function setupMediaSession() {
-  if (!("mediaSession" in navigator)) return;
-  navigator.mediaSession.metadata = new MediaMetadata({ title: "GeoRadio", artist: "Live · location-aware" });
-  const talk = () => { audio.el && audio.el.play(); listen({ auto: true }); };
-  ["play", "pause"].forEach((a) => { try { navigator.mediaSession.setActionHandler(a, talk); } catch {} });
-  try { navigator.mediaSession.setActionHandler("nexttrack", () => send({ type: "skip" })); } catch {}
+// ------------------------------------------------------------------ tabs, start, controls
+function setMode(mode) {
+  S.mode = mode;
+  $("tabDrive").classList.toggle("active", mode === "drive");
+  $("tabDemo").classList.toggle("active", mode === "demo");
+  $("demoCtl").hidden = mode !== "demo";
+  speaker.stop(); mic.cancel(); setChips(null);
+  map.setRoute(null); setNav(false); map.clearPois();
+  S.readySent = false; S.fix = null; S.pos = null; map.pos = null;
+  $("where").textContent = mode === "demo" ? "Simulated GPS · BTM Layout" : "Finding you…";
+  if (mode === "demo") { stopGps(); }
+  else { stopSim(); startGps(); }
+  $("geoLine").textContent = mode === "demo"
+    ? "Demo: a real Bengaluru rush-hour drive from BTM Layout through Silk Board, on a simulated GPS. Talk to Geo like you would in the car."
+    : "Hi, I'm Geo. Tell me where we're going, or just say “Hey Geo”.";
+  $("youLine").textContent = "";
+  send({ type: "hello", user_id: user, lang: S.lang, mode });
 }
 
-// ------------------------------------------------------------------ start ("helmet connected")
-$("connect").onclick = async () => {
-  S.mode = document.querySelector('input[name="mode"]:checked').value;
-  const headset = $("headset").checked;
-  await audio.unlock({ mediaElement: headset });
-  if (headset) setupMediaSession();
-  audio.onTrack = ({ name, mood }) => { $("np-title").textContent = name; $("np-mood").textContent = mood; };
-  $("start").classList.add("hidden");
-  $("onair").classList.add("live");
+async function begin(mode) {
+  speaker.unlock();
+  $("start").hidden = true;
   S.started = true;
-  if (S.mode === "gps") { S.replay.waiting = false; $("sim").classList.add("hidden"); startGPS(); }
-  else startReplay();
-  audio.beep(520, 0.12); setTimeout(() => audio.beep(780, 0.12), 140);
-  setTimeout(() => { S.replay.waiting = false; }, 12000); // never block the replay on a missed greeting
-  send({ type: "start_ride", lat: S.pos?.[0], lng: S.pos?.[1] });
-  setInterval(updateEta, 2000);
+  keepAwake();
+  // ask for the mic once up front so later captures are instant
+  try { const st = await navigator.mediaDevices.getUserMedia({ audio: true }); st.getTracks().forEach((t) => t.stop()); } catch {}
+  if (wake.supported) wake.start(S.lang);
+  setGeo(wake.supported ? "waiting" : "idle");
+  setMode(mode);
+}
+$("btnStart").onclick = () => begin("drive");
+$("btnDemo").onclick = () => begin("demo");
+$("tabDrive").onclick = () => S.started ? setMode("drive") : begin("drive");
+$("tabDemo").onclick = () => S.started ? setMode("demo") : begin("demo");
+$("lang").onchange = (e) => {
+  S.lang = e.target.value; localStorage.setItem("geo.lang", S.lang);
+  send({ type: "set_lang", lang: S.lang }); wake.setLang(S.lang);
+};
+$("btnTraffic").onclick = () => { const on = !$("btnTraffic").classList.contains("on"); $("btnTraffic").classList.toggle("on", on); map.setTraffic(on); };
+$("btnCenter").onclick = () => { map.recenter(); $("btnCenter").hidden = true; };
+$("btnOverview").onclick = () => { if (S.route) { map.overview(S.route); $("btnCenter").hidden = false; } };
+$("btnStop").onclick = () => send({ type: "stop_nav" });
+$("askForm").onsubmit = (e) => { e.preventDefault(); speaker.unlock(); sendText($("askInput").value); $("askInput").value = ""; };
+
+// destination search box (typing is for passengers / before you drive)
+let searchTimer = null;
+$("searchInput").oninput = () => {
+  clearTimeout(searchTimer);
+  const q = $("searchInput").value.trim();
+  if (q.length < 3) { $("results").hidden = true; return; }
+  searchTimer = setTimeout(async () => {
+    const qs = new URLSearchParams({ q, ...(S.pos ? { lat: S.pos[0], lng: S.pos[1] } : {}) });
+    const { results } = await (await fetch(`/api/search?${qs}`)).json();
+    const ul = $("results");
+    ul.innerHTML = "";
+    results.forEach((r) => {
+      const li = document.createElement("li");
+      li.innerHTML = "<div></div><small></small>";
+      li.firstChild.textContent = r.name;
+      li.lastChild.textContent = [r.area || r.address, r.distance_m != null ? fmtDist(r.distance_m) : ""].filter(Boolean).join(" · ");
+      li.onclick = () => { speaker.unlock(); send({ type: "navigate", place: r }); ul.hidden = true; $("searchInput").value = ""; $("searchInput").blur(); };
+      ul.appendChild(li);
+    });
+    ul.hidden = !results.length;
+  }, 350);
+};
+$("searchForm").onsubmit = (e) => {
+  e.preventDefault();
+  const q = $("searchInput").value.trim();
+  if (q) { speaker.unlock(); send({ type: "navigate", query: q }); $("results").hidden = true; $("searchInput").value = ""; $("searchInput").blur(); }
 };
 
-function updateEta() {
-  if (!S.route || !S.pos) return;
-  const m = nearestM(S.route.points, S.cum, S.pos);
-  let t = 0, cur = m; const free = (S.route.length_m - S.route.jams.reduce((n, [a, b]) => n + b - a, 0)) /
-    Math.max(S.route.travel_s - S.route.jams.reduce((n, [a, b, k]) => n + (b - a) / (k / 3.6), 0), 1);
-  for (const [a, b, k] of S.route.jams) { if (b <= cur) continue; if (a > cur) { t += (a - cur) / free; cur = a; } t += (b - cur) / (k / 3.6); cur = b; }
-  t += Math.max(0, S.route.length_m - cur) / free;
-  $("eta-v").textContent = `${Math.max(1, Math.round(t / 60))} min`;
-}
-
-// ------------------------------------------------------------------ ui bits
-function caption(who, text, kind) {
-  const c = $("caption");
-  c.className = "caption " + (who === "you" ? "you" : kind === "traffic" || kind === "turn" ? "traffic" : "");
-  $("cap-who").textContent = who === "you" ? "YOU" : ({ traffic: "TRAFFIC ALERT", turn: "TURN", news: "LOCAL NEWS", poi: "NEARBY", event: "EVENTS" }[kind] || "ON AIR");
-  $("cap-text").textContent = text;
-}
-function showJam(text) { $("jam-text").textContent = text.split(/[.।]/).slice(0, 2).join(". "); $("jamcard").classList.remove("hidden"); }
-function log(who, text, kind = "") {
-  if (who === "you") caption("you", text);
-  const d = document.createElement("div");
-  d.className = `msg ${who} ${kind || ""}`;
-  d.innerHTML = `<span class="w">${who === "you" ? "YOU" : (kind || "radio").toUpperCase()}</span>`;
-  d.appendChild(document.createTextNode(text));
-  $("log").appendChild(d); $("log").scrollTop = 1e9;
-}
-function renderChips() {
-  const f = S.features;
-  $("chips").innerHTML = [
-    [f.demo_mode ? "Demo ride" : "Live", true],
-    [f.sarvam_voice ? "Sarvam voice" : "Browser voice", f.sarvam_voice],
-    [f.llm ? "Sarvam LLM" : "Rule brain", f.llm],
-    [f.demo_mode ? "Scripted traffic" : f.live_traffic ? "TomTom live traffic" : "No traffic key", f.live_traffic || f.demo_mode],
-  ].map(([t, on]) => `<span class="chip ${on ? "on" : ""}">${t}</span>`).join("");
-  if (!f.demo_mode) { document.querySelector('input[value="gps"]').checked = true; }
-}
-let toastT;
-function toast(t) { const el = $("toast"); el.textContent = t; el.classList.remove("hidden"); clearTimeout(toastT); toastT = setTimeout(() => el.classList.add("hidden"), 3500); }
-
-// locality on the "frequency" display
-setInterval(async () => {
-  if (!S.pos) return;
-  $("freq-num").textContent = (88 + ((S.pos[0] * 1000 + S.pos[1] * 1000) % 20)).toFixed(1);
-}, 5000);
-
-window.speechSynthesis && speechSynthesis.getVoices();
-connectWS();
-if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
+connect();
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+window.geo = { S, map }; // handy for debugging from the console

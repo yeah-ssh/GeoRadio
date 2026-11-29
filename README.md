@@ -1,104 +1,85 @@
-# GeoRadio 📻🛵
+# Geo: talk to your map
 
-**A live radio that knows where you are, and that you can talk to.**
+**Geo is a voice co-passenger on a live map, built for Indian roads.** Say *"Hey Geo, take me to
+Manyata Tech Park"* and it navigates with live traffic. It warns you about jams before you reach
+them and **asks** before rerouting. If you're stuck, or chose to stay on the road, it asks
+what you'd like to hear about:
+- companies around you (what they build, their latest news)
+- somewhere good to eat on the way
+- local news
 
-GeoRadio plays like a radio and starts when your phone connects to your helmet or car. When you reach a jam, it lowers the music and tells you what a map would:
+Then it follows up on your answer. It talks with you, not at you, in English, Hindi, Kannada and Tamil.
 
-> "Heads up. Slow traffic for the next 650 metres near Outer Ring Road. About 13 minutes to clear. There's a route via Tank Bund Road that saves you 7 minutes. Want to switch?"
+> Repo name is GeoRadio for history; the product is **Geo**. There is no music. "Radio" means a
+> voice that's with you for the whole drive.
 
-You say **"haan"** or **"nahi"**. While you're stuck, it fills the time with your area:
-- local news (with sources named)
-- an event nearby
-- "there's an Indian Oil pump 450 m ahead on your left"
-- a dosa place up the road
-
-You steer it with your voice: *"play tech news"*, *"kuch halka bajao"*, *"skip this"*, *"what do you know about me"*. It speaks **English, Hindi, Kannada and Tamil**, including code-mixed speech.
-
-> Hackathon build. **Free tier only.** Runs with **zero API keys** in demo mode. See [docs/HACKATHON.md](docs/HACKATHON.md) for the plan and what's done.
-
-## Quick start
+## Try it in 1 minute
 
 ```bash
-./run.sh                 # → http://localhost:8000  (creates the venv on first run)
-./run.sh --tunnel        # + free HTTPS URL for your phone (mic & GPS need HTTPS)
+cp .env.example .env      # add SARVAM_API_KEY and TOMTOM_API_KEY (both free tier)
+./run.sh                  # http://localhost:8000
+./run.sh --tunnel         # + a free HTTPS URL for your phone (GPS + mic need HTTPS)
 ```
 
-Open the page, choose **Replay a rush-hour ride**, then tap **Connect helmet & start**. Then:
-- **Hold the big button** (or the space bar) to talk, or type a command in the side panel.
-- Use **5× or 15×** replay speed to reach Silk Board quickly.
-- Change the language from the selector. GeoRadio also switches to whatever language you speak.
+Open it in **Chrome on Android**, tap **Start driving**, allow location and microphone, mount the phone and keep the screen on.
 
-### Add keys (optional, all free)
-
-```bash
-cp .env.example .env     # then fill in:
-SARVAM_API_KEY=...       # Sarvam STT + TTS + LLM, Indian languages (natural voice, real tool-calling brain)
-TOMTOM_API_KEY=...       # live traffic for real rides (2,500 req/day free, no card)
-backend/.venv/bin/python scripts/smoke.py   # checks every service with your keys
-```
-
-| Without the key | With the key |
+| Tab | What it is |
 |---|---|
-| Browser `speechSynthesis` voice + browser speech recognition | Sarvam Bulbul voice + Sarvam Saaras STT (handles Hinglish, Kannada and Tamil far better) |
-| Rule-based brain: about 20 intents in 4 languages | Sarvam-105B with tool calling for open questions, plus LLM-written news briefs |
-| Demo: scripted jam on real Silk Board road geometry. Live: routes and ETA only | TomTom live traffic, jam sections, alternative routes |
+| **Drive** | Real map, your real GPS, real destinations, TomTom live traffic. This is the product. |
+| **Demo** | The same app on a simulated GPS: BTM Layout → Silk Board (rush-hour jam) → HSR Layout, with speed controls. Use it for pitching. |
 
-## What's in the demo ride
-A real road route from BTM Layout through **Central Silk Board** to HSR Layout. The geometry comes from OSRM/OpenStreetMap, and a scripted rush-hour jam (600 m at 3 km/h) is placed on the junction.
-1. **Connect** → greeting with ETA, and generative lo-fi music starts.
-2. About 1.3 km before Silk Board → **traffic alert** and **reroute offer** (the alternative is drawn as a green dashed line).
-3. **"haan"** → switches route and gives spoken turn cues. **"nahi"** → stays, and the jam gets filled with content:
-   - local news for the locality you're in (live Google News, sources named)
-   - a food spot ahead, from real OSM data ("interested?" → "yes" → reminder when you're close)
-   - a nearby event
-   - topic news weighted by your preferences
-4. Ask anything, any time:
-   - "office kitna time?"
-   - "nearest petrol pump"
-   - "ಹತ್ತಿರದ ಎಟಿಎಂ ಎಲ್ಲಿ?"
-   - "where am I"
-   - "just music"
-   - "I love cricket"
-   - "what do you know about me"
-5. Arrival announcement.
+## What you can say
+
+| You | Geo |
+|---|---|
+| "Hey Geo, take me to Phoenix Marketcity" | Finds it, routes with live traffic: "It's 9 km, about 35 minutes, heavy near Marathahalli. Let's go." |
+| *(nothing, you're driving)* | Turn cues at about 500 m and 100 m. "Heads up, slow traffic for 650 m near Silk Board. A route via Tank Bund Road saves 7 minutes. Want to switch?" |
+| "No, stay on this road" | "Okay." A bit later: "We'll be crawling about 12 more minutes. Want to hear about companies around here, a good place to eat, or local news?" |
+| "Companies" | "Flipkart's office is 400 m ahead on your left. They run India's biggest e-commerce marketplace; Mint says they're doubling down on quick commerce. More on them, or another company?" |
+| "Hungry, something to eat?" | "There's Rameshwaram Cafe 800 m ahead on your left. Want me to remind you when we're close?" |
+| "Hey Geo, how long?" / "nearest petrol pump" / "will it rain there?" / "where am I?" | Short answers from live data. |
+| "Be quiet" / "chup" | Geo backs off. It never fills silence on its own when you're moving freely. |
+
+Every proactive line ends in a question, the mic opens automatically for the answer (no wake
+word needed), and your answers tune what Geo offers first next time.
 
 ## How it works
 
 ```
-Browser (PWA)                              FastAPI backend (one WebSocket per ride)
- map + replay/GPS ── location 1 Hz ──────► Session ─► traffic.py  jam detection, reroute (TomTom | OSRM | Demo)
- hold-to-talk ───── WAV / text ──────────►   │        intents.py  fast path, 4 languages, no LLM
-                                             │        brain.py    Sarvam LLM + tools (open questions)
- voice + ducking ◄── say (text + audio) ─────┤        director.py priority queue: P0 alerts > P1 answers > P2 spots > P3 news
- generative music ◄─ music mood/next ────────┤        news.py (Google News RSS) · places.py (OSM/TomTom) · events.py
-                                             └──────  prefs.py    SQLite: likes, skips, listens → what plays next
+Phone (Chrome PWA)                                  Backend (FastAPI, one WebSocket per drive)
+ MapLibre GL + OpenFreeMap vector map ◄─ route ──── Session
+ GPS watchPosition ─────────── location ──────────►  ├─ TomTom routing + traffic + guidance (re-polled 75 s)
+ "Hey Geo" (continuous SpeechRecognition)            ├─ Director: P0 traffic/turns > P1 answers > P2 companion
+ VAD recorder ──────────── utterance (WAV) ────────►  ├─ Sarvam saaras STT → fast intents │ Sarvam-105B + tools
+ Speaker ◄──────────── say (Bulbul TTS audio) ──────  ├─ Companion: stuck? → ask → companies/food/news → follow-up
+ TomTom traffic tiles ◄── /api/traffic-tile proxy     └─ Companies (OSM + Wikipedia + Google News), POIs, weather
 ```
 
-- **Radio Director:** traffic alerts interrupt anything. Your questions interrupt filler. Talk segments only play when you're crawling or stopped (under 12 km/h, or inside a jam). At cruising speed it's music only.
-- **Personalisation:** skips count −1, finishing a segment +0.5, "I love X" +2, "less of this" −2. Topics at −2 or below are dropped. You can ask "what do you know about me".
-- **Music** is synthesised live in the browser (Web Audio), so there are no licensing issues. Moods are chill, lighter and upbeat.
-- **Helmet button:** tick "Use headset / helmet play-pause button" and the Bluetooth play/pause button opens the mic. Next-track skips. This is best-effort through the Media Session API.
+| Need | Free-tier choice |
+|---|---|
+| Map | MapLibre GL JS + [OpenFreeMap](https://openfreemap.org) vector tiles (no key) |
+| Live traffic, routes, turn guidance, search, traffic tiles | TomTom (2,500 req/day free; the tile proxy keeps the key server-side) |
+| Speech in/out, brain | Sarvam AI: saaras:v3 STT, bulbul:v3 TTS, sarvam-105b-conversations with tool calling |
+| Wake word | Chrome's built-in SpeechRecognition (continuous), matching "Hey Geo / Hey Jio" in 4 scripts |
+| Companies | OpenStreetMap office/tech-park snapshot of Bengaluru (`data/offices.json`) + TomTom POIs → Wikipedia summary + Google News |
+| Food & places | Local OSM snapshot → TomTom → Overpass |
+| Weather | Open-Meteo (no key) |
 
-## Tests
+## Develop
+
 ```bash
-cd backend && .venv/bin/python -m pytest -q                 # 41 unit tests: traffic, intents, director, prefs, events
-.venv/bin/python ../scripts/e2e_ride.py ws://localhost:8000/ws --reroute no   # headless full ride against a running server
+cd backend && .venv/bin/python -m pytest -q             # 61 tests, no network
+.venv/bin/python ../scripts/smoke.py                     # checks every live service with your keys
+.venv/bin/python ../scripts/e2e_ride.py demo             # headless demo drive: prints the whole conversation
+.venv/bin/python ../scripts/e2e_ride.py drive            # headless live drive with real TomTom routing
+python3 scripts/build_offices.py                         # refresh the companies snapshot from OSM
 ```
 
-## Project layout
-```
-backend/app/   main.py (WS + static) · session.py (ride state) · director.py · traffic.py · intents.py · brain.py
-               sarvam.py · news.py · places.py · geocode.py · events.py · prefs.py · i18n.py (all phrases, 4 languages)
-web/           index.html · app.js (map, replay, UI) · audio.js (music + voice + ducking) · mic.js (WAV/VAD) · sw.js
-data/          demo/routes.json (OSRM) · demo/pois.json (OSM snapshot) · localities.json · events.json (SAMPLE seed)
-scripts/       smoke.py · e2e_ride.py · build_demo_routes.py · build_demo_pois.py
-docs/          HACKATHON.md (this build) · PLAN.md, ARCHITECTURE.md, … (long-term product plan)
-```
+## Honest limitations (hackathon build)
 
-## Honest limitations
-- `data/events.json` is **sample seed data** for the demo. Replace it with real listings before presenting events as fact.
-- Demo traffic is scripted. Live traffic needs a TomTom key and has only been checked by the smoke test, not on a real ride yet.
-- A web app can't start itself on Bluetooth connect. The "Connect helmet" button simulates this. Real auto-start needs the Android wrapper (see `docs/PLAN.md`, Phase 4).
-- Public Overpass servers are slow, so POIs come from a local OSM snapshot of south-east Bengaluru (`scripts/build_demo_pois.py` rebuilds it for any area).
+- **Wake word needs the screen on.** Chrome stops recognition when the screen locks, so the app holds a screen wake lock. Some Android phones play a short beep each time recognition restarts. The production fix is a native shell with an on-device wake-word engine (e.g. Porcupine).
+- **You can't interrupt Geo by voice.** The mic is paused while Geo speaks to avoid hearing itself. Tap the orb to cut it off.
+- The companies snapshot covers Bengaluru; elsewhere Geo falls back to TomTom POI search (names only, plus whatever Wikipedia knows).
+- The Demo tab's jam is scripted, so it's identical every time. The Drive tab is all live data.
 
-Map data © OpenStreetMap contributors. Road geometry from OSRM. News from Google News RSS (headlines with sources named).
+See `docs/HACKATHON.md` for the demo script and `docs/PLAN.md` / `docs/ARCHITECTURE.md` for the longer-term product plan.

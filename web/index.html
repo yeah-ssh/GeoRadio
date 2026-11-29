@@ -1,99 +1,109 @@
 <!doctype html>
 <html lang="en">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#0d0f14">
-  <title>GeoRadio · the radio that knows your road</title>
-  <link rel="manifest" href="/manifest.json">
-  <link rel="icon" href="/icon.svg" type="image/svg+xml">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;700&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
-  <link rel="stylesheet" href="/style.css">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
+  <meta name="theme-color" content="#0d1117" />
+  <title>Geo: talk to your map</title>
+  <link rel="manifest" href="manifest.json" />
+  <link rel="icon" href="icon.svg" />
+  <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5.6.0/dist/maplibre-gl.css" />
+  <link rel="stylesheet" href="style.css?v=2" />
+  <script src="https://unpkg.com/maplibre-gl@5.6.0/dist/maplibre-gl.js"></script>
 </head>
-<body>
-  <audio id="media-el" playsinline></audio>
+<body data-geo="idle">
+  <div id="map"></div>
 
-  <header class="top">
-    <div class="brand"><span class="onair" id="onair"></span>GeoRadio</div>
-    <div class="freq"><span id="freq-num">98.6</span><span id="freq-loc">tune in</span></div>
-    <div class="chips" id="chips"></div>
-  </header>
-
-  <main class="stage">
-    <section class="mapwrap">
-      <div id="map"></div>
-      <div class="jamcard hidden" id="jamcard">
-        <div class="jam-k">TRAFFIC</div>
-        <div class="jam-v" id="jam-text"></div>
+  <!-- top: search (idle) or turn banner (navigating) -->
+  <div id="top">
+    <form id="searchForm" class="search" autocomplete="off">
+      <span class="search-ico" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="20" height="20"><circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M16.5 16.5L21 21" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>
+      </span>
+      <input id="searchInput" type="search" placeholder="Where to? Or say “Hey Geo, take me to…”" enterkeyhint="go" />
+      <ul id="results" hidden></ul>
+    </form>
+    <div id="banner" hidden>
+      <div id="bArrow" class="b-arrow"></div>
+      <div class="b-text">
+        <div id="bDist" class="b-dist"></div>
+        <div id="bStreet" class="b-street"></div>
       </div>
-      <div class="caption" id="caption">
-        <div class="cap-who" id="cap-who">ON AIR</div>
-        <div class="cap-text" id="cap-text">Connect your helmet to start the ride.</div>
-      </div>
-    </section>
-
-    <aside class="panel">
-      <div class="np">
-        <div class="np-k">NOW PLAYING</div>
-        <div class="np-title" id="np-title">—</div>
-        <div class="np-sub"><span id="np-mood">—</span> · generative lo-fi</div>
-        <div class="eq" id="eq"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
-      </div>
-      <div class="eta">
-        <div><div class="k">ETA</div><div class="v" id="eta-v">—</div></div>
-        <div><div class="k">SPEED</div><div class="v" id="spd-v">0<small> km/h</small></div></div>
-        <div><div class="k">LEFT</div><div class="v" id="left-v">—</div></div>
-      </div>
-      <div class="log" id="log"></div>
-      <form class="typebox" id="typebox">
-        <input id="typed" autocomplete="off" placeholder="Type a command (e.g. 'nearest petrol pump')">
-        <button>Send</button>
-      </form>
-      <div class="sim" id="sim">
-        <span class="k">REPLAY</span>
-        <button type="button" data-x="1">1×</button>
-        <button type="button" data-x="5" class="on">5×</button>
-        <button type="button" data-x="15">15×</button>
-        <button type="button" id="pause">⏸</button>
-      </div>
-    </aside>
-  </main>
-
-  <footer class="controls">
-    <button class="ctl" id="skip" aria-label="Skip">⏭<span>Skip</span></button>
-    <button class="talk" id="talk" aria-label="Hold to talk">
-      <span class="ring" id="ring"></span>
-      <span class="mic">🎙</span>
-      <span class="talk-l" id="talk-l">HOLD TO TALK</span>
-    </button>
-    <label class="ctl lang">
-      <select id="lang">
-        <option value="en">EN</option><option value="hi">हि</option>
-        <option value="kn">ಕ</option><option value="ta">த</option>
-      </select><span>Language</span>
-    </label>
-  </footer>
-
-  <div class="start" id="start">
-    <div class="start-card">
-      <div class="start-logo"><span class="onair live"></span>GeoRadio</div>
-      <h1>The radio that knows<br>your road.</h1>
-      <p>Traffic alerts, answers and local stories, by voice only. Hands stay on the handlebars.</p>
-      <div class="modes">
-        <label><input type="radio" name="mode" value="replay" checked> Replay a rush-hour ride (BTM → Silk Board → HSR)</label>
-        <label><input type="radio" name="mode" value="gps"> Live GPS (on your phone)</label>
-        <label class="small"><input type="checkbox" id="headset"> Use headset / helmet play-pause button to talk</label>
-      </div>
-      <button class="connect" id="connect"><span class="bt">ᛒ</span> Connect helmet &amp; start</button>
-      <div class="hint">Simulates the Bluetooth auto-start. In the app version this fires when your helmet connects.</div>
     </div>
   </div>
 
-  <div class="toast hidden" id="toast"></div>
+  <!-- right-side controls -->
+  <div id="controls">
+    <div class="tabs" role="tablist">
+      <button id="tabDrive" class="tab active" role="tab">Drive</button>
+      <button id="tabDemo" class="tab" role="tab">Demo</button>
+    </div>
+    <select id="lang" title="Geo's language">
+      <option value="en">EN</option>
+      <option value="hi">हि</option>
+      <option value="kn">ಕ</option>
+      <option value="ta">த</option>
+    </select>
+    <button id="btnTraffic" class="fab on" title="Live traffic">
+      <svg viewBox="0 0 24 24" width="20" height="20"><rect x="7" y="2.5" width="10" height="19" rx="3" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="7.5" r="1.7" fill="#e5383b"/><circle cx="12" cy="12" r="1.7" fill="#fcbf49"/><circle cx="12" cy="16.5" r="1.7" fill="#2dc653"/></svg>
+    </button>
+    <button id="btnOverview" class="fab" title="Route overview" hidden>
+      <svg viewBox="0 0 24 24" width="20" height="20"><path d="M4 18c3-8 6 2 9-6s4-6 7-6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/><circle cx="4" cy="18" r="2" fill="currentColor"/><circle cx="20" cy="6" r="2" fill="currentColor"/></svg>
+    </button>
+    <button id="btnCenter" class="fab" title="Re-centre" hidden>
+      <svg viewBox="0 0 24 24" width="20" height="20"><path d="M12 2l7 19-7-4-7 4z" fill="currentColor"/></svg>
+    </button>
+  </div>
 
-  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-  <script type="module" src="/app.js"></script>
+  <!-- Geo -->
+  <section id="sheet">
+    <div class="sheet-head">
+      <button id="orb" class="orb" aria-label="Talk to Geo"><span class="orb-core"></span><span class="orb-ring"></span></button>
+      <div class="status-wrap">
+        <div id="status" class="status">Geo</div>
+        <div id="where" class="where">Finding you…</div>
+      </div>
+      <div id="demoCtl" class="demo-ctl" hidden>
+        <button id="demoPlay" class="mini" title="Pause / play">❚❚</button>
+        <button class="mini speed" data-x="3">3×</button>
+        <button class="mini speed active" data-x="6">6×</button>
+        <button class="mini speed" data-x="12">12×</button>
+        <button id="demoRestart" class="mini" title="Restart demo">↺</button>
+      </div>
+    </div>
+    <p id="geoLine" class="geo-line">Hi, I'm Geo, your co-passenger. Tell me where we're going, ask me anything about the road, or just say “Hey Geo”.</p>
+    <p id="youLine" class="you-line"></p>
+    <div id="chips" class="chips"></div>
+    <div id="trip" class="trip" hidden>
+      <div><b id="tEta">-</b><span>min</span></div>
+      <div><b id="tArrive">-</b><span>arrive</span></div>
+      <div><b id="tKm">-</b><span>km</span></div>
+      <div id="tDelayBox"><b id="tDelay">-</b><span>min traffic</span></div>
+      <button id="btnStop" class="stop" title="End navigation">End</button>
+    </div>
+    <form id="askForm" class="ask" autocomplete="off">
+      <input id="askInput" placeholder="Passenger? Type to Geo…" />
+    </form>
+  </section>
+
+  <!-- start: one tap unlocks audio + mic + GPS (browsers need a gesture) -->
+  <div id="start">
+    <div class="start-card">
+      <div class="logo"><span class="orb-core"></span></div>
+      <h1>Geo</h1>
+      <p class="tag">Your co-passenger for Indian roads.<br />Talk to your map, and it talks back.</p>
+      <ul class="how">
+        <li><b>“Hey Geo, take me to Manyata Tech Park”</b></li>
+        <li>Live traffic heads-ups, and it asks before rerouting</li>
+        <li>Stuck in a jam? Geo asks what you'd like to hear: companies around you, food, local news</li>
+        <li>English · हिन्दी · ಕನ್ನಡ · தமிழ்</li>
+      </ul>
+      <button id="btnStart" class="btn-primary">Start driving</button>
+      <button id="btnDemo" class="btn-secondary">Watch the demo ride</button>
+      <p class="fine">Allow location and microphone. Keep the screen on in a phone mount. Geo is hands-free, so never touch the phone while driving.</p>
+    </div>
+  </div>
+
+  <script type="module" src="app.js?v=2"></script>
 </body>
 </html>

@@ -23,19 +23,13 @@ INTENTS: list[tuple[str, list[str]]] = [
                  "பிடிக்காது", "பிடிக்கல"]),
     ("like", ["i like", "i love", "more of", "more like this", "pasand hai", "pasand", "पसंद", "ಇಷ್ಟ",
               "பிடிக்கும்"]),
-    ("music_only", ["just music", "only music", "sirf music", "sirf gaana", "sirf gaane", "stop talking",
-                    "chup", "सिर्फ़ म्यूज़िक", "सिर्फ म्यूजिक", "सिर्फ गाना", "चुप", "ಬರೀ ಮ್ಯೂಸಿಕ್",
-                    "ಸುಮ್ಮನಿರು", "மியூசிக் மட்டும்", "பேசாத"]),
-    ("talk_on", ["talk to me", "give me updates", "baat karo", "बात करो", "ಮಾತಾಡು", "பேசு"]),
-    ("lighter", ["lighter", "something light", "light", "chill", "calm", "relax", "soft", "halka",
-                 "हल्का", "ಹಗುರ", "ಲೈಟ್", "லைட்", "அமைதியா"]),
-    ("upbeat", ["upbeat", "energetic", "energy", "josh", "party", "dance", "जोश", "ಜೋಷ್", "ஜாலி"]),
-    ("skip", ["skip", "next", "change", "agla", "agla wala", "badlo", "बदलो", "अगला", "स्किप",
-              "ಮುಂದಿನ", "ಸ್ಕಿಪ್", "ಬದಲಾಯಿಸು", "அடுத்து", "அடுத்தது", "ஸ்கிப்"]),
-    ("louder", ["louder", "volume up", "awaaz badhao", "awaz badhao", "आवाज़ बढ़ा", "आवाज बढ़ा",
-                "ಸೌಂಡ್ ಜಾಸ್ತಿ", "சவுண்ட் கூட்டு", "சத்தம் கூட்டு"]),
-    ("quieter", ["quieter", "volume down", "lower the volume", "awaaz kam", "awaz kam", "आवाज़ कम",
-                 "आवाज कम", "ಸೌಂಡ್ ಕಡಿಮೆ", "சவுண்ட் குறை", "சத்தம் குறை"]),
+    ("quiet", ["stop talking", "be quiet", "keep quiet", "quiet please", "shut up", "chup", "chup raho",
+               "mat bolo", "चुप", "बस करो", "ಸುಮ್ಮನಿರು", "ಮಾತಾಡಬೇಡ", "பேசாத", "அமைதியா இரு"]),
+    ("stop_nav", ["stop navigation", "cancel navigation", "end navigation", "cancel route", "stop the route",
+                  "navigation band", "नेविगेशन बंद", "ನ್ಯಾವಿಗೇಶನ್ ನಿಲ್ಲಿಸು", "நேவிகேஷன் நிறுத்து"]),
+    ("skip", ["skip", "next", "agla", "agla wala", "अगला", "स्किप", "ಮುಂದಿನ", "ಸ್ಕಿಪ್", "அடுத்து", "அடுத்தது", "ஸ்கிப்"]),
+    ("weather", ["weather", "rain", "raining", "baarish", "barish", "mausam", "बारिश", "मौसम", "ಮಳೆ", "ಹವಾಮಾನ",
+                 "மழை", "வானிலை"]),
     ("eta", ["how long", "how far", "eta", "reach", "kitna time", "kitni der", "kitna samay", "kab tak",
              "kab pahunch", "pahunchne", "pahuchne", "कितना समय", "कितना टाइम", "कितनी देर", "कब तक",
              "पहुँच", "पहुंच", "ಎಷ್ಟು ಹೊತ್ತು", "ಎಷ್ಟು ಸಮಯ", "ಎಷ್ಟು ಟೈಮ್", "ತಲುಪ", "எவ்வளவு நேரம்",
@@ -45,6 +39,8 @@ INTENTS: list[tuple[str, list[str]]] = [
                      "போகணும்", "போலாம்"]),
     ("where", ["where am i", "kahan hoon", "kahan hu", "kaha hu", "kahan hain", "कहाँ हूँ", "कहां हूं",
                "कहाँ हूं", "ಎಲ್ಲಿದ್ದೀನಿ", "ಎಲ್ಲಿ ಇದ್ದೀನಿ", "எங்க இருக்கேன்", "எங்கே இருக்கேன்"]),
+    ("companies", ["companies", "company", "offices", "tech parks", "tech park", "startups", "who works here",
+                   "kampani", "kampaniyan", "कंपनी", "कंपनियां", "कंपनियों", "ಕಂಪನಿ", "ಕಂಪೆನಿ", "கம்பெனி", "நிறுவன"]),
     ("nearby", []),  # filled by category detection below
     ("traffic", ["traffic", "jam", "ट्रैफ़िक", "ट्रैफिक", "जाम", "ಟ್ರಾಫಿಕ್", "ட்ராஃபிக்", "டிராபிக்"]),
     ("news", ["news", "khabar", "khabren", "khabrein", "samachar", "ख़बर", "खबर", "समाचार", "न्यूज़",
@@ -121,7 +117,36 @@ def yes_no(text: str) -> Optional[bool]:
     return None
 
 
-DEST_STRIP = re.compile(r"\b(please|take me to|go to|navigate to|navigate|le chalo|jaana hai|jana hai|mujhe|i want to)\b", re.I)
+DEST_STRIP = re.compile(r"\b(hey geo|hey jio|geo|please|take me to|go to|navigate to|navigate|directions to|le chalo|"
+                        r"jaana hai|jana hai|chalo|mujhe|i want to|let's go to|lets go to|drive to)\b", re.I)
+
+# What the rider picks when Geo asks "companies, food or news?"
+CHOICES: list[tuple[str, list[str]]] = [
+    ("companies", ["company", "companies", "office", "offices", "tech", "startup", "startups", "business", "kampani", "kampaniyan", "कंपन", "ಕಂಪನಿ", "ಕಂಪೆನಿ",
+                   "கம்பெனி", "நிறுவன", "first", "pehla", "पहला", "ಮೊದಲ", "முதல்"]),
+    ("food", ["food", "eat", "hungry", "restaurant", "restaurants", "chai", "tea", "coffee", "dosa", "snack", "snacks",
+              "khana", "khaana", "bhook", "bhookh", "lunch", "dinner", "breakfast", "खाना", "भूख", "चाय", "ಊಟ", "ತಿಂಡಿ", "ಹಸಿವು", "ಕಾಫಿ", "சாப்பாடு", "சாப்பிட", "பசி", "டீ",
+              "காபி", "second", "doosra", "दूसरा", "ಎರಡನೇ", "இரண்டாவது"]),
+    ("news", ["news", "khabar", "headlines", "happening", "ख़बर", "खबर", "न्यूज़", "ಸುದ್ದಿ", "ನ್ಯೂಸ್", "செய்தி",
+              "நியூஸ்", "third", "teesra", "तीसरा", "ಮೂರನೇ", "மூன்றாவது"]),
+]
+ANOTHER = ["another", "next", "other", "something else", "different", "aur", "dusra", "doosra", "koi aur",
+           "और", "दूसरा", "कोई और", "ಬೇರೆ", "ಇನ್ನೊಂದು", "வேற", "இன்னொன்னு", "இன்னொரு"]
+MORE = ["more", "tell me more", "details", "zyada", "aur batao", "aur bataiye", "और बताओ", "और बताइए", "ವಿವರ",
+        "ಇನ್ನಷ್ಟು", "ಇನ್ನೂ ಹೇಳು", "இன்னும் சொல்லு", "விவரம்"]
+
+
+def choose(text: str) -> Optional[str]:
+    """Which of companies / food / news the rider asked for (None if unclear)."""
+    return _first(_norm(text), CHOICES)
+
+
+def wants_another(text: str) -> bool:
+    return has_any(_norm(text), ANOTHER)
+
+
+def wants_more(text: str) -> bool:
+    return has_any(_norm(text), MORE)
 
 
 def classify(text: str) -> Optional[Intent]:
@@ -143,10 +168,8 @@ def classify(text: str) -> Optional[Intent]:
                 elif not topic:
                     continue
             return Intent(name, topic=topic)
-        if name == "lighter" and topic:  # "light news" -> still a mood change
-            return Intent("lighter")
         if name == "destination":
-            q = DEST_STRIP.sub(" ", text).strip(" .?!")
+            q = re.sub(r"\s+", " ", DEST_STRIP.sub(" ", text)).strip(" .,?!")
             return Intent("destination", place=place, query=q or None)
         if name == "eta":
             return Intent("eta", place=place)
