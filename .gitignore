@@ -1,32 +1,19 @@
+# secrets
 .env
 .env.*
 !.env.example
+
+# python
 __pycache__/
 *.pyc
 .venv/
-node_modules/
-dist/
-build/
-.gradle/
-local.properties
-*.keystore
-.idea/
-.DS_Store
-*.wav
-*.pcm
-recordings/
 
-backend/.venv/
+# local data and test output
 data/georadio.db
-
 tests/ui/out/
+*.wav
 
-# launch video
-video/out/
-video/capture/footage/
-video/audio/cache/
-video/.venv/
-video/remotion/node_modules/
-video/remotion/public/media/
-video/remotion/public/sfx/score.wav
-video/capture/voices/
+# launch video tooling (kept locally, not part of the app)
+video/
+
+.DS_Store

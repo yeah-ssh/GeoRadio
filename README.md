@@ -37,7 +37,8 @@ word works on your phone. Mount the phone and keep Geo on screen.
 | "Hey Geo, take me to Phoenix Marketcity" | Finds it, routes with live traffic: "It's 9 km, about 35 minutes, heavy near Marathahalli. Let's go." |
 | *(nothing, you're driving)* | Turn cues at about 500 m and 100 m. "Heads up, slow traffic for 650 m near Silk Board. A route via Tank Bund Road saves 7 minutes. Want to switch?" |
 | "No, stay on this road" | "Okay." A bit later: "We'll be crawling about 12 more minutes. Want to hear about companies around here, a good place to eat, or local news?" |
-| "Companies" | "Flipkart's office is 400 m ahead on your left. They run India's biggest e-commerce marketplace; Mint says they're doubling down on quick commerce. More on them, or another company?" |
+| "Companies" | "There are 3 companies along the way: Ascent HR, 400 metres ahead on your right, Spectro Cloud, 600 metres ahead on your right, and Thoughtworks, about 1.7 km away. Which one should I tell you about?" |
+| "Thoughtworks" (or "the third one") | What they do, plus their latest headline: "…Computer Weekly reports their CEO is making the case for a cross-vendor AI agent control plane. Want more on them, or another company?" |
 | "Hungry, something to eat?" | "There's Rameshwaram Cafe 800 m ahead on your left. Want me to remind you when we're close?" |
 | "Hey Geo, how long?" / "nearest petrol pump" / "will it rain there?" / "where am I?" | Short answers from live data. |
 | "Be quiet" / "chup" | Geo backs off. It never fills silence on its own when you're moving freely. |
@@ -112,4 +113,3 @@ Screenshots go to `tests/ui/out/`.
 - The companies snapshot covers Bengaluru; elsewhere Geo falls back to TomTom POI search (names only, plus whatever Wikipedia knows).
 - The Demo tab's jam is scripted, so it's identical every time. The Drive tab is all live data.
 
-See `docs/HACKATHON.md` for the demo script and `docs/PLAN.md` / `docs/ARCHITECTURE.md` for the longer-term product plan.
