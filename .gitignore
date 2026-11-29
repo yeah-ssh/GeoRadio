@@ -20,3 +20,13 @@ backend/.venv/
 data/georadio.db
 
 tests/ui/out/
+
+# launch video
+video/out/
+video/capture/footage/
+video/audio/cache/
+video/.venv/
+video/remotion/node_modules/
+video/remotion/public/media/
+video/remotion/public/sfx/score.wav
+video/capture/voices/
