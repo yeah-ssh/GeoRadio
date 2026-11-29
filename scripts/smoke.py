@@ -1,0 +1,63 @@
+"""Check every external service GeoRadio uses, with your real keys from .env.
+
+Usage: backend/.venv/bin/python scripts/smoke.py
+Sarvam: TTS -> feed that audio back into STT (round trip) -> chat with a tool call.
+Free services: TomTom (if key), OSRM, Google News RSS, Nominatim, Overpass.
+"""
+import asyncio
+import base64
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
+
+import httpx  # noqa: E402
+
+from app import config  # noqa: E402
+from app.brain import TOOLS  # noqa: E402
+from app.news import News  # noqa: E402
+from app.places import Places  # noqa: E402
+from app.sarvam import Sarvam  # noqa: E402
+from app.traffic import OsrmProvider, TomTomProvider  # noqa: E402
+
+SB, HSR = (12.9177, 77.6233), (12.9119, 77.6527)
+
+
+async def check(name, coro):
+    t = time.time()
+    try:
+        res = await coro
+        ok = bool(res)
+        print(f"{'OK  ' if ok else 'FAIL'} {name:<34} {time.time() - t:5.1f}s  {str(res)[:110]}")
+        return res
+    except Exception as e:
+        print(f"FAIL {name:<34} {time.time() - t:5.1f}s  {type(e).__name__}: {e}")
+
+
+async def main():
+    print("features:", config.features())
+    async with httpx.AsyncClient() as c:
+        if config.SARVAM_API_KEY:
+            sv = Sarvam(c)
+            clips = await check("Sarvam TTS (hi)", sv.tts("आगे 600 मीटर तक ट्रैफ़िक धीमा है।", "hi"))
+            if clips:
+                await check("Sarvam STT (round trip)", sv.stt(base64.b64decode(clips[0])))
+            await check("Sarvam chat", sv.chat([{"role": "user", "content": "Say hello in Kannada in 5 words."}]))
+            msg = await check("Sarvam chat + tool call", sv.chat(
+                [{"role": "system", "content": "Use tools for facts."},
+                 {"role": "user", "content": "Where is the nearest petrol pump?"}], TOOLS))
+            if msg is not None and not msg.get("tool_calls"):
+                print("     note: model answered without a tool call; brain still works but check SARVAM_LLM_MODEL")
+        else:
+            print("SKIP Sarvam (no SARVAM_API_KEY) -> browser speech + rule brain will be used")
+        if config.TOMTOM_API_KEY:
+            await check("TomTom route + traffic", TomTomProvider(c).routes(SB, HSR))
+        else:
+            print("SKIP TomTom (no TOMTOM_API_KEY) -> live mode has no traffic; demo mode unaffected")
+        await check("OSRM route (keyless)", OsrmProvider(c).routes(SB, HSR))
+        await check("Google News RSS", News(c).headlines("en", "Koramangala"))
+        await check("POIs (local cache/Overpass)", Places(c).search("fuel", SB))
+
+
+asyncio.run(main())

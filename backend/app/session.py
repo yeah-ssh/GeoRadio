@@ -80,6 +80,7 @@ class Session:
         self.arrived = False
         self.director = Director(self._play_item, self._stop_item)
         self._task: Optional[asyncio.Task] = None
+        self._talk_lock = asyncio.Lock()
         from .brain import Brain  # local import to avoid a cycle
         self.brain = Brain(self)
 
@@ -91,6 +92,8 @@ class Session:
             log.debug("send failed: %s", e)
 
     async def _play_item(self, item: Item, _start: bool) -> None:
+        if item.pending:  # riders often answer before the question finishes ("haan" mid-sentence)
+            self.pending = {**item.pending, "expires": time.time() + 60}
         audio = await self.svc.sarvam.tts(item.text, item.lang)
         await self.send({"type": "say", "id": item.id, "text": item.text, "lang": item.lang,
                          "kind": item.kind, "priority": item.priority, "expect_reply": item.expect_reply,
@@ -102,7 +105,7 @@ class Session:
 
     def say(self, key_or_text: str, priority: int = P1, kind: str = "answer", raw: bool = False,
             **kw) -> Item:
-        extra = {k: kw.pop(k) for k in ("expect_reply", "pending", "topic", "meta", "ttl_s") if k in kw}
+        extra = {k: kw.pop(k) for k in ("expect_reply", "pending", "meta", "ttl_s") if k in kw}
         text = key_or_text if raw else t(key_or_text, self.lang, **kw)
         return self.director.enqueue(Item(priority, kind, text, self.lang, **extra))
 
@@ -125,10 +128,10 @@ class Session:
             item = self.director.done(int(msg.get("id", -1)))
             if item:
                 self.on_item_done(item, bool(msg.get("completed", True)))
-        elif typ == "utterance_audio":
-            await self.on_audio(msg)
-        elif typ == "utterance_text":
-            await self.on_text(msg.get("text", ""), msg.get("lang"))
+        elif typ in ("utterance_audio", "utterance_text"):
+            # conversation runs off the socket loop so slow lookups never block location updates
+            asyncio.create_task(self._converse(msg))
+            return
         elif typ == "skip":
             await self.cmd_skip()
         elif typ == "set_place":
@@ -214,6 +217,9 @@ class Session:
 
     async def tick(self) -> None:
         await self.poll_traffic()
+        if self.pos and time.time() - getattr(self, "_last_loc", 0) > 20:
+            self._last_loc = time.time()
+            asyncio.create_task(self._send_locality())
         if not self.route or not self.pos:
             await self.director.pump()
             return
@@ -226,12 +232,17 @@ class Session:
         await self.director.pump()
         await self.maybe_filler()
 
+    async def _send_locality(self) -> None:
+        loc = await self.svc.geocoder.reverse(self.pos)
+        self.locality = loc
+        await self.send({"type": "locality", "name": loc.get("locality") or ""})
+
     def check_traffic(self) -> None:
         ev = detect(self.route, self.alt, self.pos_m)
         self.jam = ev if ev and ev.inside else None
         if ev is None:
             return
-        start_pt = point_at(self.pos_m + ev.starts_in_m, self.route.points, self.route.cum)
+        start_pt = point_at(ev.start_m, self.route.points, self.route.cum)
         if ev.inside:
             if ev.remaining_jam_m < 120 and ev.key not in self.clearing_said:
                 self.clearing_said.add(ev.key)
@@ -294,7 +305,11 @@ class Session:
     async def _make_filler(self) -> None:
         try:
             for _ in range(3):  # try a few topics in case one has no content
-                topic = "local" if self.filler_count == 0 else self.svc.prefs.pick_topic(self.user, self._exclude())
+                # every ride opens with local news, a food spot and an event, then follows the listener's taste
+                opening = ["local", "food_spots", "events"]
+                topic = (opening[self.filler_count] if self.filler_count < len(opening)
+                         and opening[self.filler_count] not in self._exclude() and _ == 0
+                         else self.svc.prefs.pick_topic(self.user, self._exclude()))
                 if topic is None:
                     return
                 item = await self.content_item(topic)
@@ -340,8 +355,12 @@ class Session:
         hour = datetime.now().hour
         cat = random.choice(["dosa", "tea", "coffee"] if hour < 11 else ["food", "dosa"] if hour < 16
                             else ["tea", "coffee", "dosa"] if hour < 19 else ["food", "dosa"])
-        places = await self.svc.places.search(cat, self.pos, self.route, self.pos_m, radius=2000)
-        ahead = [p for p in places if p.ahead_m and 150 < p.ahead_m < 1500]
+        ahead = []
+        for c in dict.fromkeys([cat, "dosa", "food", "coffee"]):
+            places = await self.svc.places.search(c, self.pos, self.route, self.pos_m, radius=2000)
+            ahead = [p for p in places if p.ahead_m and 150 < p.ahead_m < 1500]
+            if ahead:
+                break
         if not ahead:
             return None
         p = ahead[0]
@@ -360,7 +379,7 @@ class Session:
                 continue
             self.events_said.add(e["title"] + e["venue"])
             self.last_filler_topic = ("events", time.time())
-            when = t("when_today", self.lang, t=spoken_time(e["time"]))
+            when = t("when_today", self.lang, t=spoken_time(e["time"], self.lang))
             return Item(P2, "event", t("event", self.lang, title=e["title"], venue=e["venue"], when=when),
                         self.lang, topic=e.get("topic", "events"))
         return None
@@ -372,6 +391,17 @@ class Session:
             self.svc.prefs.bump(self.user, item.topic, 0.5, "listened")
 
     # ------------------------------------------------------------ conversation
+    async def _converse(self, msg: dict) -> None:
+        async with self._talk_lock:
+            try:
+                if msg["type"] == "utterance_audio":
+                    await self.on_audio(msg)
+                else:
+                    await self.on_text(msg.get("text", ""), msg.get("lang"))
+                await self.director.pump()
+            except Exception:
+                log.exception("conversation turn failed")
+
     async def on_audio(self, msg: dict) -> None:
         try:
             wav = base64.b64decode(msg["audio"])
@@ -494,7 +524,7 @@ class Session:
             return {"error": "no destination set"}
         s = self.route.remaining_s(self.pos_m)
         return {"destination": self.dest["name"], "minutes": max(1, round(s / 60)),
-                "arrive_at": (datetime.now() + timedelta(seconds=s)).strftime("%-I:%M %p"),
+                "arrive_at": (datetime.now() + timedelta(seconds=s)).strftime("%H:%M"),
                 "remaining_km": round((self.route.length_m - self.pos_m) / 1000, 1)}
 
     def say_eta(self) -> None:
@@ -502,7 +532,7 @@ class Session:
         if "error" in d:
             self.say("no_dest", P1)
         else:
-            self.say("eta", P1, min=d["minutes"], dest=d["destination"], time=d["arrive_at"])
+            self.say("eta", P1, min=d["minutes"], dest=d["destination"], time=spoken_time(d["arrive_at"], self.lang))
 
     async def set_destination(self, target: dict, announce: bool = True) -> None:
         self.dest = {"name": target["name"], "lat": target["lat"], "lng": target["lng"]}

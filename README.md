@@ -2,36 +2,103 @@
 
 **A live radio that knows where you are, and that you can talk to.**
 
-GeoRadio starts on its own when your phone connects to your helmet intercom or your car's Bluetooth. It plays like a radio. When you reach a jam, it lowers the music and tells you what a map would:
+GeoRadio plays like a radio and starts when your phone connects to your helmet or car. When you reach a jam, it lowers the music and tells you what a map would:
 
-> "Slow traffic for the next 600 metres. About 12 minutes to clear. There's a route through the service road that saves you 5 minutes. Want to switch?"
+> "Heads up. Slow traffic for the next 650 metres near Outer Ring Road. About 13 minutes to clear. There's a route via Tank Bund Road that saves you 7 minutes. Want to switch?"
 
-You answer **yes** or **no** out loud. Then it fills the waiting time with things about where you are: local news, a match at the stadium nearby, or a good dosa place 300 m ahead. You can steer it at any time ("play tech news", "something lighter", "skip this"), and it learns what you like.
+You say **"haan"** or **"nahi"**. While you're stuck, it fills the time with your area:
+- local news (with sources named)
+- an event nearby
+- "there's an Indian Oil pump 450 m ahead on your left"
+- a dosa place up the road
 
-It works entirely by voice and supports Hindi, Kannada, Tamil, English and code-mixed speech (Hinglish and similar). It is built for riders and drivers whose hands are on the handlebars or the wheel.
+You steer it with your voice: *"play tech news"*, *"kuch halka bajao"*, *"skip this"*, *"what do you know about me"*. It speaks **English, Hindi, Kannada and Tamil**, including code-mixed speech.
 
-## Why
+> Hackathon build. **Free tier only.** Runs with **zero API keys** in demo mode. See [docs/HACKATHON.md](docs/HACKATHON.md) for the plan and what's done.
 
-TomTom Traffic Index 2025: rush-hour traffic costs commuters **168 h/yr in Bengaluru, 152 h in Pune, 126 h in Mumbai and 104 h in New Delhi**. Today, the only ways to find out how long you'll be stuck are to look at your phone (unsafe and illegal while driving) or listen to city-wide FM radio, which doesn't know your road and can't answer questions.
+## Quick start
 
-## Documents
+```bash
+./run.sh                 # → http://localhost:8000  (creates the venv on first run)
+./run.sh --tunnel        # + free HTTPS URL for your phone (mic & GPS need HTTPS)
+```
 
-| Doc | What's in it |
+Open the page, choose **Replay a rush-hour ride**, then tap **Connect helmet & start**. Then:
+- **Hold the big button** (or the space bar) to talk, or type a command in the side panel.
+- Use **5× or 15×** replay speed to reach Silk Board quickly.
+- Change the language from the selector. GeoRadio also switches to whatever language you speak.
+
+### Add keys (optional, all free)
+
+```bash
+cp .env.example .env     # then fill in:
+SARVAM_API_KEY=...       # Sarvam STT + TTS + LLM, Indian languages (natural voice, real tool-calling brain)
+TOMTOM_API_KEY=...       # live traffic for real rides (2,500 req/day free, no card)
+backend/.venv/bin/python scripts/smoke.py   # checks every service with your keys
+```
+
+| Without the key | With the key |
 |---|---|
-| [docs/PLAN.md](docs/PLAN.md) | **Build plan, step by step and phase by phase**, with acceptance criteria |
-| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | System design, the "Radio Director" state machine, the voice pipeline, data model, LLM tools, cost model |
-| [docs/RESEARCH.md](docs/RESEARCH.md) | Research on the APIs and platforms we depend on, with trade-offs and sources |
-| [docs/CONVERSATION_DESIGN.md](docs/CONVERSATION_DESIGN.md) | Voice UX: example scripts, rules for interrupting, multilingual behaviour |
-| [docs/RISKS.md](docs/RISKS.md) | Safety, legal, licensing, cost and technical risks, with how we handle each |
-| [.env.example](.env.example) | Every API key the prototype needs |
+| Browser `speechSynthesis` voice + browser speech recognition | Sarvam Bulbul voice + Sarvam Saaras STT (handles Hinglish, Kannada and Tamil far better) |
+| Rule-based brain: about 20 intents in 4 languages | Sarvam-105B with tool calling for open questions, plus LLM-written news briefs |
+| Demo: scripted jam on real Silk Board road geometry. Live: routes and ETA only | TomTom live traffic, jam sections, alternative routes |
 
-## Stack (planned)
+## What's in the demo ride
+A real road route from BTM Layout through **Central Silk Board** to HSR Layout. The geometry comes from OSRM/OpenStreetMap, and a scripted rush-hour jam (600 m at 3 km/h) is placed on the junction.
+1. **Connect** → greeting with ETA, and generative lo-fi music starts.
+2. About 1.3 km before Silk Board → **traffic alert** and **reroute offer** (the alternative is drawn as a green dashed line).
+3. **"haan"** → switches route and gives spoken turn cues. **"nahi"** → stays, and the jam gets filled with content:
+   - local news for the locality you're in (live Google News, sources named)
+   - a food spot ahead, from real OSM data ("interested?" → "yes" → reminder when you're close)
+   - a nearby event
+   - topic news weighted by your preferences
+4. Ask anything, any time:
+   - "office kitna time?"
+   - "nearest petrol pump"
+   - "ಹತ್ತಿರದ ಎಟಿಎಂ ಎಲ್ಲಿ?"
+   - "where am I"
+   - "just music"
+   - "I love cricket"
+   - "what do you know about me"
+5. Arrival announcement.
 
-- **Voice AI:** [Sarvam AI](https://docs.sarvam.ai): Saaras STT (realtime WebSocket), Bulbul TTS (streaming), Sarvam-105B / 30B LLM with tool calling, translation
-- **Traffic, routing and places:** Google Routes API (traffic-aware, alternative routes, per-segment speed) and Places API (New). Mappls is the India-native fallback.
-- **Backend:** Python 3.12, FastAPI, WebSockets, Redis, Postgres + PostGIS
-- **Client:** Android (Kotlin, Media3, foreground service, Companion Device Manager for Bluetooth auto-start, Android Auto media support). A **web simulator** replays GPS routes for development and demos.
+## How it works
 
-## Status
+```
+Browser (PWA)                              FastAPI backend (one WebSocket per ride)
+ map + replay/GPS ── location 1 Hz ──────► Session ─► traffic.py  jam detection, reroute (TomTom | OSRM | Demo)
+ hold-to-talk ───── WAV / text ──────────►   │        intents.py  fast path, 4 languages, no LLM
+                                             │        brain.py    Sarvam LLM + tools (open questions)
+ voice + ducking ◄── say (text + audio) ─────┤        director.py priority queue: P0 alerts > P1 answers > P2 spots > P3 news
+ generative music ◄─ music mood/next ────────┤        news.py (Google News RSS) · places.py (OSM/TomTom) · events.py
+                                             └──────  prefs.py    SQLite: likes, skips, listens → what plays next
+```
 
-📐 Planning. See [docs/PLAN.md](docs/PLAN.md) → Phase 0.
+- **Radio Director:** traffic alerts interrupt anything. Your questions interrupt filler. Talk segments only play when you're crawling or stopped (under 12 km/h, or inside a jam). At cruising speed it's music only.
+- **Personalisation:** skips count −1, finishing a segment +0.5, "I love X" +2, "less of this" −2. Topics at −2 or below are dropped. You can ask "what do you know about me".
+- **Music** is synthesised live in the browser (Web Audio), so there are no licensing issues. Moods are chill, lighter and upbeat.
+- **Helmet button:** tick "Use headset / helmet play-pause button" and the Bluetooth play/pause button opens the mic. Next-track skips. This is best-effort through the Media Session API.
+
+## Tests
+```bash
+cd backend && .venv/bin/python -m pytest -q                 # 41 unit tests: traffic, intents, director, prefs, events
+.venv/bin/python ../scripts/e2e_ride.py ws://localhost:8000/ws --reroute no   # headless full ride against a running server
+```
+
+## Project layout
+```
+backend/app/   main.py (WS + static) · session.py (ride state) · director.py · traffic.py · intents.py · brain.py
+               sarvam.py · news.py · places.py · geocode.py · events.py · prefs.py · i18n.py (all phrases, 4 languages)
+web/           index.html · app.js (map, replay, UI) · audio.js (music + voice + ducking) · mic.js (WAV/VAD) · sw.js
+data/          demo/routes.json (OSRM) · demo/pois.json (OSM snapshot) · localities.json · events.json (SAMPLE seed)
+scripts/       smoke.py · e2e_ride.py · build_demo_routes.py · build_demo_pois.py
+docs/          HACKATHON.md (this build) · PLAN.md, ARCHITECTURE.md, … (long-term product plan)
+```
+
+## Honest limitations
+- `data/events.json` is **sample seed data** for the demo. Replace it with real listings before presenting events as fact.
+- Demo traffic is scripted. Live traffic needs a TomTom key and has only been checked by the smoke test, not on a real ride yet.
+- A web app can't start itself on Bluetooth connect. The "Connect helmet" button simulates this. Real auto-start needs the Android wrapper (see `docs/PLAN.md`, Phase 4).
+- Public Overpass servers are slow, so POIs come from a local OSM snapshot of south-east Bengaluru (`scripts/build_demo_pois.py` rebuilds it for any area).
+
+Map data © OpenStreetMap contributors. Road geometry from OSRM. News from Google News RSS (headlines with sources named).

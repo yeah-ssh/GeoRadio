@@ -4,7 +4,9 @@ Results are ranked "ahead on my route" first, the way a rider thinks.
 """
 from __future__ import annotations
 
+import json
 import logging
+import re
 import time
 from dataclasses import dataclass
 from typing import Optional
@@ -16,7 +18,27 @@ from .geo import LatLng, bearing, haversine, point_at, project, side_of
 
 log = logging.getLogger("georadio.places")
 
-OVERPASS = ["https://overpass-api.de/api/interpreter", "https://overpass.kumi.systems/api/interpreter"]
+OVERPASS = ["https://maps.mail.ru/osm/tools/overpass/api/interpreter", "https://overpass-api.de/api/interpreter"]
+
+_DOSA = re.compile(r"dosa|darshini|udupi|sagar|bhavan|tiffin|idli|vada", re.I)
+_TEA = re.compile(r"chai|tea|chaay", re.I)
+
+
+def _matches(cat: str, tags: dict) -> bool:
+    """Python mirror of OSM_FILTERS, for the local POI cache."""
+    a, name = tags.get("amenity", ""), (tags.get("name", "") + " " + tags.get("brand", ""))
+    return {
+        "fuel": a == "fuel",
+        "ev": a == "charging_station",
+        "atm": a == "atm" or (a == "bank" and tags.get("atm") == "yes"),
+        "hospital": a in ("hospital", "clinic"),
+        "dosa": a in ("restaurant", "fast_food", "cafe") and (bool(_DOSA.search(name)) or
+                bool(re.search(r"south_indian|dosa", tags.get("cuisine", ""), re.I))),
+        "tea": (a == "cafe" and bool(_TEA.search(name))) or tags.get("shop") == "tea",
+        "coffee": a == "cafe",
+        "toilet": a == "toilets",
+        "food": a in ("restaurant", "fast_food"),
+    }.get(cat, False)
 
 OSM_FILTERS = {
     "fuel": ['["amenity"="fuel"]'],
@@ -53,13 +75,26 @@ class Places:
     def __init__(self, client: httpx.AsyncClient):
         self.client = client
         self._cache: dict = {}
+        f = config.DATA / "demo" / "pois.json"
+        self.local = json.loads(f.read_text()) if f.exists() else {"bbox": (0, 0, 0, 0), "pois": []}
+
+    def _local(self, cat: str, p: LatLng, radius: int) -> Optional[list[dict]]:
+        s, w, n, e = self.local["bbox"]
+        if not (s < p[0] < n and w < p[1] < e):
+            return None  # outside the cached area -> go live
+        out = []
+        for x in self.local["pois"]:
+            if _matches(cat, x["tags"]) and haversine(p, (x["lat"], x["lng"])) <= radius:
+                t = x["tags"]
+                out.append({"name": t.get("name:en") or t.get("name") or t.get("brand"), "lat": x["lat"], "lng": x["lng"]})
+        return out
 
     async def _overpass(self, cat: str, p: LatLng, radius: int) -> list[dict]:
         parts = "".join(f"nwr{f}(around:{radius},{p[0]},{p[1]});" for f in OSM_FILTERS[cat])
         q = f"[out:json][timeout:8];({parts});out center 40;"
         for url in OVERPASS:
             try:
-                r = await self.client.post(url, data={"data": q}, headers={"User-Agent": config.USER_AGENT}, timeout=10)
+                r = await self.client.post(url, data={"data": q}, headers={"User-Agent": config.USER_AGENT}, timeout=7)
                 r.raise_for_status()
                 out = []
                 for e in r.json().get("elements", []):
@@ -90,8 +125,8 @@ class Places:
         if hit and time.time() - hit[0] < 1800:
             raw = hit[1]
         else:
-            raw = []
-            if config.TOMTOM_API_KEY:
+            raw = self._local(cat, pos, radius) or []
+            if not raw and config.TOMTOM_API_KEY:
                 try:
                     raw = await self._tomtom(cat, pos, radius)
                 except Exception as e:

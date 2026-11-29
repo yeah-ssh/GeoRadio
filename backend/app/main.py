@@ -56,7 +56,7 @@ async def ws(websocket: WebSocket):
                 await session.handle(msg)
             except Exception:
                 log.exception("error handling %s", msg.get("type"))
-    except WebSocketDisconnect:
+    except (WebSocketDisconnect, RuntimeError):
         pass
     finally:
         await session.close()

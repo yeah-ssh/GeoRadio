@@ -14,21 +14,29 @@ class Events:
 
     def nearby(self, p: LatLng, now: datetime | None = None, radius_m: float = 9000) -> list[dict]:
         now = now or datetime.now()
-        out = []
+        upcoming, past = [], []
         for e in self.items:
             if now.weekday() not in e.get("days", range(7)):
                 continue
-            hh, mm = map(int, e["time"].split(":"))
-            if (hh, mm) < (now.hour, now.minute) and not config.DEMO_MODE:
-                continue
             d = haversine(p, (e["lat"], e["lng"]))
-            if d <= radius_m:
-                out.append({**e, "distance_m": d})
-        return sorted(out, key=lambda e: e["distance_m"])
+            if d > radius_m:
+                continue
+            hh, mm = map(int, e["time"].split(":"))
+            (upcoming if (hh, mm) >= (now.hour, now.minute) else past).append({**e, "distance_m": d})
+        key = lambda e: e["distance_m"]
+        # demo mode may fall back to earlier-today events so the feature always shows
+        return sorted(upcoming, key=key) + (sorted(past, key=key) if config.DEMO_MODE and not upcoming else [])
 
 
-def spoken_time(hhmm: str) -> str:
+DAYPART = {"hi": ["सुबह", "दोपहर", "शाम", "रात"], "kn": ["ಬೆಳಿಗ್ಗೆ", "ಮಧ್ಯಾಹ್ನ", "ಸಂಜೆ", "ರಾತ್ರಿ"],
+           "ta": ["காலை", "மதியம்", "மாலை", "இரவு"]}
+
+
+def spoken_time(hhmm: str, lang: str = "en") -> str:
     hh, mm = map(int, hhmm.split(":"))
-    suffix = "AM" if hh < 12 else "PM"
     h12 = hh % 12 or 12
-    return f"{h12}:{mm:02d} {suffix}" if mm else f"{h12} {suffix}"
+    clock = f"{h12}:{mm:02d}" if mm else f"{h12}"
+    if lang in DAYPART:
+        part = DAYPART[lang][0 if hh < 12 else 1 if hh < 16 else 2 if hh < 20 else 3]
+        return f"{part} {clock}"
+    return f"{clock} {'AM' if hh < 12 else 'PM'}"

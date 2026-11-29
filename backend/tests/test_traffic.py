@@ -43,3 +43,13 @@ def test_parse_minimal_tomtom_payload():
 def test_remaining_time_matches_total():
     main, _ = DemoProvider().build()
     assert abs(main.remaining_s(0) - main.travel_s) / main.travel_s < 0.02
+
+
+def test_events_and_spoken_time():
+    from datetime import datetime
+    from app.events import Events, spoken_time
+    assert spoken_time("19:30", "en") == "7:30 PM"
+    assert spoken_time("19:30", "hi") == "शाम 7:30"
+    evs = Events().nearby((12.9177, 77.6233), now=datetime(2026, 11, 29, 12, 0))  # a Sunday
+    assert evs and all(e["distance_m"] < 9000 for e in evs)
+    assert evs[0]["time"] >= "12:00"  # upcoming events come first

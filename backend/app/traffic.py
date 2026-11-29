@@ -107,6 +107,7 @@ class TrafficEvent:
     category: str
     inside: bool
     remaining_jam_m: float
+    start_m: float = 0.0
     alt_saves_s: float = 0.0
     alt_via: Optional[str] = None
     place: Optional[str] = None
@@ -189,7 +190,7 @@ def detect(main: Route, alt: Optional[Route], pos_m: float, horizon_m: float = 1
             key=f"{main.label}:{round(s.start_m / 100)}",
             starts_in_m=starts_in, length_m=remaining if inside else s.length_m,
             clear_s=remaining / max(s.speed_kmh / 3.6, 0.3), delay_s=s.delay_s,
-            category=s.category, inside=inside, remaining_jam_m=remaining,
+            category=s.category, inside=inside, remaining_jam_m=remaining, start_m=s.start_m,
         )
         if alt is not None:
             ev.alt_saves_s = main.remaining_s(pos_m) - alt.remaining_s(project(point_at(pos_m, main.points, main.cum), alt.points, alt.cum)[0])

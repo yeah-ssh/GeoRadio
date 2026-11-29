@@ -44,9 +44,9 @@ class Geocoder:
                 log.warning("nominatim %s failed: %s", path, e)
                 return None
 
-    def nearest_locality(self, p: LatLng) -> str:
+    def nearest_locality(self, p: LatLng, within_m: float = 1e9) -> Optional[str]:
         best = min(self.gazetteer, key=lambda g: haversine(p, (g["lat"], g["lng"])))
-        return best["name"]
+        return best["name"] if haversine(p, (best["lat"], best["lng"])) <= within_m else None
 
     async def reverse(self, p: LatLng) -> dict:
         key = (round(p[0], 3), round(p[1], 3))
@@ -56,7 +56,9 @@ class Geocoder:
         j = await self._get("reverse", {"lat": p[0], "lon": p[1], "zoom": 17, "addressdetails": 1})
         if isinstance(j, dict) and "address" in j:
             a = j["address"]
-            out["locality"] = a.get("suburb") or a.get("neighbourhood") or a.get("quarter") or out["locality"]
+            # well-known names ("BTM Layout") beat OSM ward names ("... Kuvempu Ward") on air
+            out["locality"] = (self.nearest_locality(p, within_m=1800) or a.get("neighbourhood")
+                               or a.get("suburb") or a.get("quarter") or out["locality"])
             out["road"] = a.get("road")
             out["city"] = a.get("city") or a.get("town") or a.get("state_district") or out["city"]
         self._rev[key] = out
