@@ -1,0 +1,17 @@
+.env
+.env.*
+!.env.example
+__pycache__/
+*.pyc
+.venv/
+node_modules/
+dist/
+build/
+.gradle/
+local.properties
+*.keystore
+.idea/
+.DS_Store
+*.wav
+*.pcm
+recordings/
