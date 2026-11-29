@@ -64,7 +64,10 @@ const net = new Net({
   onStatus: (st) => {
     if (st === "offline" && S.started) {
       S.wasOffline = true;
-      toast("net", "No connection. Reconnecting…", "warn", { sticky: true });
+      // say what is actually wrong: the phone's internet, or Geo's server (e.g. the laptop/tunnel is down)
+      const phoneOffline = navigator.onLine === false;
+      toast("net", phoneOffline ? "Your phone is offline. Geo will reconnect when the internet is back."
+                                : "Can't reach Geo's server. Retrying…", "warn", { sticky: true, icon: phoneOffline ? "wifi-off" : "triangle-alert" });
     } else if (st === "online") {
       dismiss("net");
       if (S.fix) net.send({ type: "location", ...S.fix });
@@ -75,12 +78,12 @@ const serverPrefs = () => ({ chattiness: prefs.chattiness, voice_muted: !prefs.v
 
 // ------------------------------------------------------------------ toasts
 const toasts = new Map();
-function toast(key, text, level = "info", { sticky = false, ms = 4500, action } = {}) {
+function toast(key, text, level = "info", { sticky = false, ms = 4500, action, icon: ico } = {}) {
   dismiss(key);
   const el = document.createElement("div");
   el.className = `toast ${level}`;
   el.setAttribute("role", level === "bad" ? "alert" : "status");
-  el.innerHTML = icon(level === "info" ? "check" : key === "net" ? "wifi-off" : "triangle-alert", 18) + "<span></span>";
+  el.innerHTML = icon(ico || (level === "info" ? "check" : "triangle-alert"), 18) + "<span></span>";
   el.querySelector("span").textContent = text;
   if (action) {
     const b = document.createElement("button"); b.textContent = action.label;

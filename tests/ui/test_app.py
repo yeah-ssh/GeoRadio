@@ -234,7 +234,7 @@ def test_offline_toast_when_server_unreachable(server, browser):
     _onboard(page)
     page.route_web_socket("**/ws", lambda ws: ws.close())
     page.evaluate("geo.net.drop()")
-    expect(page.locator(".toast")).to_contain_text("Reconnecting", timeout=10000)
+    expect(page.locator(".toast")).to_contain_text("Can't reach Geo's server", timeout=10000)
     _shot(page, "09_offline")
     page.unroute_all()
     ctx.close()
