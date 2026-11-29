@@ -21,6 +21,10 @@ cp .env.example .env      # add SARVAM_API_KEY and TOMTOM_API_KEY (both free tie
 ./run.sh --tunnel         # + a free HTTPS URL for your phone (GPS + mic need HTTPS)
 ```
 
+**Permanent link (free):** [![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/yeah-ssh/GeoRadio)
+Sign in to Render, paste the two API keys, and you get an `https://….onrender.com` link that works for anyone.
+The free plan sleeps after 15 minutes without visitors; the first visit after that takes about a minute.
+
 Open it in **Chrome on Android** and tap **Start driving**. A short check asks for location and the
 microphone (with the exact fix if either is blocked) and has you say "Hey Geo" once to confirm the wake
 word works on your phone. Mount the phone and keep Geo on screen.
