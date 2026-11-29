@@ -21,6 +21,14 @@ cp .env.example .env      # add SARVAM_API_KEY and TOMTOM_API_KEY (both free tie
 ./run.sh --tunnel         # + a free HTTPS URL for your phone (GPS + mic need HTTPS)
 ```
 
+**With Docker** (nothing else to install):
+
+```bash
+cp .env.example .env                          # add SARVAM_API_KEY and TOMTOM_API_KEY
+docker compose up --build                     # http://localhost:8000
+docker compose --profile phone up --build     # + an HTTPS link for your phone, printed in the "tunnel" logs
+```
+
 **Permanent link (free):** [![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/yeah-ssh/GeoRadio)
 Sign in to Render, paste the two API keys, and you get an `https://….onrender.com` link that works for anyone.
 The free plan sleeps after 15 minutes without visitors; the first visit after that takes about a minute.

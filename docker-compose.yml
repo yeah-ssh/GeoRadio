@@ -1,0 +1,28 @@
+# Run Geo locally:
+#   cp .env.example .env              # add your Sarvam + TomTom keys (both free tier)
+#   docker compose up --build         # http://localhost:8000 in Chrome
+#
+# On your phone (GPS + mic need HTTPS):
+#   docker compose --profile phone up --build
+#   then look for the https://….trycloudflare.com link in the "tunnel" logs
+services:
+  geo:
+    build: .
+    image: geo:latest
+    ports:
+      - "8000:8000"
+    env_file: .env
+    volumes:
+      - geo-state:/app/state
+    restart: unless-stopped
+
+  tunnel:
+    image: cloudflare/cloudflared:latest
+    profiles: ["phone"]
+    command: tunnel --no-autoupdate --url http://geo:8000
+    depends_on:
+      - geo
+    restart: unless-stopped
+
+volumes:
+  geo-state:
