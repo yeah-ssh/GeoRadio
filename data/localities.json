@@ -1,0 +1,18 @@
+[
+  {"name": "Silk Board", "lat": 12.9177, "lng": 77.6233},
+  {"name": "BTM Layout", "lat": 12.9140, "lng": 77.6079},
+  {"name": "HSR Layout", "lat": 12.9116, "lng": 77.6389},
+  {"name": "Koramangala", "lat": 12.9352, "lng": 77.6245},
+  {"name": "Madiwala", "lat": 12.9226, "lng": 77.6174},
+  {"name": "Bommanahalli", "lat": 12.9035, "lng": 77.6230},
+  {"name": "Agara", "lat": 12.9202, "lng": 77.6418},
+  {"name": "Jayanagar", "lat": 12.9308, "lng": 77.5838},
+  {"name": "JP Nagar", "lat": 12.9063, "lng": 77.5857},
+  {"name": "Bellandur", "lat": 12.9304, "lng": 77.6784},
+  {"name": "Marathahalli", "lat": 12.9569, "lng": 77.7011},
+  {"name": "Indiranagar", "lat": 12.9784, "lng": 77.6408},
+  {"name": "MG Road", "lat": 12.9756, "lng": 77.6066},
+  {"name": "Hebbal", "lat": 13.0358, "lng": 77.5970},
+  {"name": "Whitefield", "lat": 12.9698, "lng": 77.7500},
+  {"name": "Electronic City", "lat": 12.8452, "lng": 77.6602}
+]

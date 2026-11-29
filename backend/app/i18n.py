@@ -1,0 +1,299 @@
+"""Spoken phrases in English, Hindi, Kannada and Tamil.
+
+Kept short and conversational, radio-host style. Use `t(key, lang, **kw)`.
+"""
+LANGS = ("en", "hi", "kn", "ta")
+BCP47 = {"en": "en-IN", "hi": "hi-IN", "kn": "kn-IN", "ta": "ta-IN"}
+
+
+def norm_lang(code: str | None) -> str:
+    if not code:
+        return "en"
+    c = code.lower().split("-")[0]
+    return c if c in LANGS else "en"
+
+
+S: dict[str, dict[str, str]] = {
+    "greeting": {
+        "en": "Good {part}! GeoRadio is on. {dest} is about {eta} minutes away. Starting your music.",
+        "hi": "नमस्ते! GeoRadio चालू है। {dest} पहुँचने में करीब {eta} मिनट लगेंगे। म्यूज़िक शुरू करता हूँ।",
+        "kn": "ನಮಸ್ಕಾರ! GeoRadio ಶುರುವಾಗಿದೆ. {dest} ತಲುಪಲು ಸುಮಾರು {eta} ನಿಮಿಷ ಆಗುತ್ತೆ. ಮ್ಯೂಸಿಕ್ ಹಾಕ್ತೀನಿ.",
+        "ta": "வணக்கம்! GeoRadio ஆன் ஆயிடுச்சு. {dest} போக சுமார் {eta} நிமிஷம் ஆகும். மியூசிக் போடறேன்.",
+    },
+    "greeting_nodest": {
+        "en": "Good {part}! GeoRadio is on. Tell me where you're headed any time.",
+        "hi": "नमस्ते! GeoRadio चालू है। कहाँ जाना है, कभी भी बता दीजिए।",
+        "kn": "ನಮಸ್ಕಾರ! GeoRadio ಶುರುವಾಗಿದೆ. ಎಲ್ಲಿಗೆ ಹೋಗ್ತಿದ್ದೀರ ಅಂತ ಯಾವಾಗ ಬೇಕಾದ್ರೂ ಹೇಳಿ.",
+        "ta": "வணக்கம்! GeoRadio ஆன் ஆயிடுச்சு. எங்க போறீங்கன்னு எப்போ வேணும்னாலும் சொல்லுங்க.",
+    },
+    "jam": {
+        "en": "Heads up. Slow traffic for the next {len} metres{near}. About {clear} minutes to clear.",
+        "hi": "ध्यान दीजिए। आगे {len} मीटर तक ट्रैफ़िक धीमा है{near}। निकलने में करीब {clear} मिनट लगेंगे।",
+        "kn": "ಗಮನಿಸಿ. ಮುಂದೆ {len} ಮೀಟರ್ ಟ್ರಾಫಿಕ್ ನಿಧಾನವಾಗಿದೆ{near}. ಕ್ಲಿಯರ್ ಆಗಲು ಸುಮಾರು {clear} ನಿಮಿಷ ಆಗುತ್ತೆ.",
+        "ta": "கவனிங்க. முன்னால {len} மீட்டர் ட்ராஃபிக் மெதுவா இருக்கு{near}. கிளியர் ஆக சுமார் {clear} நிமிஷம் ஆகும்.",
+    },
+    "near": {"en": " near {place}", "hi": ", {place} के पास", "kn": ", {place} ಹತ್ತಿರ", "ta": ", {place} பக்கத்துல"},
+    "jam_alt": {
+        "en": " There's a route via {via} that saves you {saves} minutes. Want to switch?",
+        "hi": " {via} से जाएँ तो {saves} मिनट बचेंगे। रास्ता बदलें?",
+        "kn": " {via} ಮೂಲಕ ಹೋದರೆ {saves} ನಿಮಿಷ ಉಳಿಯುತ್ತೆ. ದಾರಿ ಬದಲಾಯಿಸೋಣವಾ?",
+        "ta": " {via} வழியா போனா {saves} நிமிஷம் மிச்சம். வழி மாத்தலாமா?",
+    },
+    "jam_fill": {
+        "en": " Sit back, I'll keep you company.",
+        "hi": " आराम से बैठिए, मैं साथ हूँ।",
+        "kn": " ಆರಾಮಾಗಿರಿ, ನಾನು ಜೊತೆಗಿದ್ದೀನಿ.",
+        "ta": " ரிலாக்ஸா இருங்க, நான் கூடவே இருக்கேன்.",
+    },
+    "reroute_yes": {
+        "en": "Done, switching to {via}. I'll call out the turns.",
+        "hi": "ठीक है, {via} वाला रास्ता ले रहे हैं। मोड़ पर बताता रहूँगा।",
+        "kn": "ಸರಿ, {via} ದಾರಿಗೆ ಬದಲಾಯಿಸಿದೆ. ತಿರುವುಗಳಲ್ಲಿ ಹೇಳ್ತೀನಿ.",
+        "ta": "சரி, {via} வழிக்கு மாத்திட்டேன். திருப்பங்கள்ல சொல்றேன்.",
+    },
+    "reroute_no": {
+        "en": "Okay, staying on this road. I'll keep you company.",
+        "hi": "ठीक है, इसी रास्ते पर चलते हैं। मैं साथ हूँ।",
+        "kn": "ಸರಿ, ಇದೇ ದಾರಿಯಲ್ಲಿ ಹೋಗೋಣ. ನಾನು ಜೊತೆಗಿದ್ದೀನಿ.",
+        "ta": "சரி, இதே வழியிலேயே போவோம். நான் கூடவே இருக்கேன்.",
+    },
+    "turn": {
+        "en": "In {d} metres, take {street}.",
+        "hi": "{d} मीटर बाद {street} पर मुड़िए।",
+        "kn": "{d} ಮೀಟರ್ ನಂತರ {street} ಕಡೆ ತಿರುಗಿ.",
+        "ta": "{d} மீட்டர்ல {street} பக்கம் திரும்புங்க.",
+    },
+    "clearing": {
+        "en": "Good news, the traffic is clearing up ahead.",
+        "hi": "अच्छी ख़बर, आगे ट्रैफ़िक खुल रहा है।",
+        "kn": "ಒಳ್ಳೆ ಸುದ್ದಿ, ಮುಂದೆ ಟ್ರಾಫಿಕ್ ಕ್ಲಿಯರ್ ಆಗ್ತಿದೆ.",
+        "ta": "நல்ல செய்தி, முன்னால ட்ராஃபிக் கிளியர் ஆகுது.",
+    },
+    "no_traffic": {
+        "en": "Roads look clear ahead.",
+        "hi": "आगे रास्ता साफ़ है।",
+        "kn": "ಮುಂದೆ ರಸ್ತೆ ಕ್ಲಿಯರ್ ಆಗಿದೆ.",
+        "ta": "முன்னால ரோடு கிளியரா இருக்கு.",
+    },
+    "eta": {
+        "en": "About {min} minutes. You'll reach {dest} by {time}.",
+        "hi": "करीब {min} मिनट। आप {time} तक {dest} पहुँच जाएँगे।",
+        "kn": "ಸುಮಾರು {min} ನಿಮಿಷ. {time} ಹೊತ್ತಿಗೆ {dest} ತಲುಪ್ತೀರ.",
+        "ta": "சுமார் {min} நிமிஷம். {time}-க்குள்ள {dest} போயிடுவீங்க.",
+    },
+    "no_dest": {
+        "en": "Where are you headed? Say something like 'take me to office'.",
+        "hi": "कहाँ जाना है? बोलिए, जैसे 'ऑफ़िस ले चलो'।",
+        "kn": "ಎಲ್ಲಿಗೆ ಹೋಗಬೇಕು? 'ಆಫೀಸ್‌ಗೆ ಕರ್ಕೊಂಡು ಹೋಗು' ಅಂತ ಹೇಳಿ.",
+        "ta": "எங்க போகணும்? 'ஆபீஸுக்கு கூட்டிட்டு போ'ன்னு சொல்லுங்க.",
+    },
+    "dest_set": {
+        "en": "Got it, heading to {dest}. About {min} minutes.",
+        "hi": "ठीक है, {dest} चलते हैं। करीब {min} मिनट।",
+        "kn": "ಸರಿ, {dest}ಗೆ ಹೋಗೋಣ. ಸುಮಾರು {min} ನಿಮಿಷ.",
+        "ta": "சரி, {dest} போவோம். சுமார் {min} நிமிஷம்.",
+    },
+    "dest_unknown": {
+        "en": "Sorry, I couldn't find {q}.",
+        "hi": "माफ़ कीजिए, {q} नहीं मिला।",
+        "kn": "ಕ್ಷಮಿಸಿ, {q} ಸಿಗಲಿಲ್ಲ.",
+        "ta": "மன்னிக்கணும், {q} கிடைக்கல.",
+    },
+    "nearby_ahead": {
+        "en": "Nearest {cat} is {name}, {dist} ahead on your {side}.",
+        "hi": "सबसे पास {cat} है {name}, {dist} आगे, {side} तरफ़।",
+        "kn": "ಹತ್ತಿರದ {cat} {name}, {dist} ಮುಂದೆ, {side} ಕಡೆ.",
+        "ta": "பக்கத்துல இருக்கற {cat} {name}, {dist} முன்னால, {side} பக்கம்.",
+    },
+    "nearby_away": {
+        "en": "Nearest {cat} is {name}, about {dist} away.",
+        "hi": "सबसे पास {cat} है {name}, करीब {dist} दूर।",
+        "kn": "ಹತ್ತಿರದ {cat} {name}, ಸುಮಾರು {dist} ದೂರ.",
+        "ta": "பக்கத்துல இருக்கற {cat} {name}, சுமார் {dist} தூரம்.",
+    },
+    "nearby_none": {
+        "en": "I couldn't find a {cat} nearby right now.",
+        "hi": "अभी आसपास कोई {cat} नहीं मिला।",
+        "kn": "ಈಗ ಹತ್ತಿರದಲ್ಲಿ {cat} ಸಿಗಲಿಲ್ಲ.",
+        "ta": "இப்போ பக்கத்துல {cat} கிடைக்கல.",
+    },
+    "where": {
+        "en": "You're on {road}, in {locality}.",
+        "hi": "आप {locality} में {road} पर हैं।",
+        "kn": "ನೀವು {locality}ಯಲ್ಲಿ {road} ಮೇಲೆ ಇದ್ದೀರ.",
+        "ta": "நீங்க {locality}-ல {road}-ல இருக்கீங்க.",
+    },
+    "where_noroad": {
+        "en": "You're in {locality}.",
+        "hi": "आप {locality} में हैं।",
+        "kn": "ನೀವು {locality}ಯಲ್ಲಿ ಇದ್ದೀರ.",
+        "ta": "நீங்க {locality}-ல இருக்கீங்க.",
+    },
+    "news_local": {
+        "en": "Here's what's happening around {loc}.",
+        "hi": "{loc} और आसपास की ख़बरें।",
+        "kn": "{loc} ಸುತ್ತಮುತ್ತಲಿನ ಸುದ್ದಿ.",
+        "ta": "{loc} பக்கத்து செய்திகள்.",
+    },
+    "news_topic": {
+        "en": "Here's the latest in {topic}.",
+        "hi": "{topic} की ताज़ा ख़बरें।",
+        "kn": "{topic} ಬಗ್ಗೆ ಹೊಸ ಸುದ್ದಿ.",
+        "ta": "{topic} பற்றிய புது செய்திகள்.",
+    },
+    "news_item": {
+        "en": "From {src}: {title}.",
+        "hi": "{src} के मुताबिक: {title}।",
+        "kn": "{src} ಪ್ರಕಾರ: {title}.",
+        "ta": "{src} படி: {title}.",
+    },
+    "no_news": {
+        "en": "I couldn't fetch the news right now, so here's some music.",
+        "hi": "अभी ख़बरें नहीं मिल पाईं, तब तक म्यूज़िक सुनिए।",
+        "kn": "ಈಗ ಸುದ್ದಿ ಸಿಗಲಿಲ್ಲ, ಅಲ್ಲಿವರೆಗೆ ಮ್ಯೂಸಿಕ್ ಕೇಳಿ.",
+        "ta": "இப்போ செய்தி கிடைக்கல, அதுவரைக்கும் மியூசிக் கேளுங்க.",
+    },
+    "poi_spot": {
+        "en": "By the way, there's {name}, {dist} ahead on your {side}. Interested?",
+        "hi": "वैसे, {dist} आगे {side} तरफ़ {name} है। रुकना है?",
+        "kn": "ಅಂದ ಹಾಗೆ, {dist} ಮುಂದೆ {side} ಕಡೆ {name} ಇದೆ. ನಿಲ್ಲಿಸೋಣವಾ?",
+        "ta": "ஒரு விஷயம், {dist} முன்னால {side} பக்கம் {name} இருக்கு. நிறுத்தலாமா?",
+    },
+    "poi_yes": {
+        "en": "Great, I'll tell you when you're close.",
+        "hi": "बढ़िया, पास पहुँचने पर बता दूँगा।",
+        "kn": "ಸರಿ, ಹತ್ತಿರ ಬಂದಾಗ ಹೇಳ್ತೀನಿ.",
+        "ta": "சரி, பக்கத்துல வந்ததும் சொல்றேன்.",
+    },
+    "poi_close": {
+        "en": "{name} is coming up on your {side}.",
+        "hi": "{name} आ रहा है, {side} तरफ़।",
+        "kn": "{name} ಬರ್ತಾ ಇದೆ, {side} ಕಡೆ.",
+        "ta": "{name} வருது, {side} பக்கம்.",
+    },
+    "event": {
+        "en": "Also nearby: {title} at {venue}, {when}.",
+        "hi": "आसपास: {venue} में {when} {title} है।",
+        "kn": "ಹತ್ತಿರದಲ್ಲಿ: {venue}ನಲ್ಲಿ {when} {title} ಇದೆ.",
+        "ta": "பக்கத்துல: {venue}-ல {when} {title} இருக்கு.",
+    },
+    "when_today": {"en": "today at {t}", "hi": "आज {t} बजे", "kn": "ಇವತ್ತು {t}ಕ್ಕೆ", "ta": "இன்னைக்கு {t}-க்கு"},
+    "arrived": {
+        "en": "You've reached {dest}. Have a great day!",
+        "hi": "{dest} पहुँच गए। आपका दिन अच्छा हो!",
+        "kn": "{dest} ತಲುಪಿದ್ರಿ. ನಿಮ್ಮ ದಿನ ಚೆನ್ನಾಗಿರಲಿ!",
+        "ta": "{dest} வந்துட்டீங்க. நல்ல நாளா அமையட்டும்!",
+    },
+    "skip": {"en": "Skipping.", "hi": "ठीक है, अगला।", "kn": "ಸರಿ, ಮುಂದಿನದು.", "ta": "சரி, அடுத்தது."},
+    "ok": {"en": "Okay.", "hi": "ठीक है।", "kn": "ಸರಿ.", "ta": "சரி."},
+    "mood_lighter": {
+        "en": "Something lighter, coming up.",
+        "hi": "कुछ हल्का-फुल्का लगाता हूँ।",
+        "kn": "ಸ್ವಲ್ಪ ಹಗುರವಾದದ್ದು ಹಾಕ್ತೀನಿ.",
+        "ta": "கொஞ்சம் லைட்டா போடறேன்.",
+    },
+    "mood_upbeat": {
+        "en": "Turning up the energy!",
+        "hi": "थोड़ा जोश वाला लगाता हूँ!",
+        "kn": "ಸ್ವಲ್ಪ ಜೋಷ್ ಇರೋದು ಹಾಕ್ತೀನಿ!",
+        "ta": "கொஞ்சம் ஜாலியா போடறேன்!",
+    },
+    "music_only": {
+        "en": "Okay, just music for now.",
+        "hi": "ठीक है, अभी सिर्फ़ म्यूज़िक।",
+        "kn": "ಸರಿ, ಈಗ ಬರೀ ಮ್ಯೂಸಿಕ್.",
+        "ta": "சரி, இப்போ மியூசிக் மட்டும்.",
+    },
+    "talk_on": {
+        "en": "I'm back with updates.",
+        "hi": "मैं फिर से अपडेट्स के साथ हाज़िर हूँ।",
+        "kn": "ಮತ್ತೆ ಅಪ್ಡೇಟ್ಸ್ ಜೊತೆ ಬಂದೆ.",
+        "ta": "மறுபடியும் அப்டேட்ஸோட வந்துட்டேன்.",
+    },
+    "louder": {"en": "Louder.", "hi": "आवाज़ बढ़ा दी।", "kn": "ಸೌಂಡ್ ಜಾಸ್ತಿ ಮಾಡಿದೆ.", "ta": "சவுண்ட் கூட்டிட்டேன்."},
+    "quieter": {"en": "Quieter.", "hi": "आवाज़ कम कर दी।", "kn": "ಸೌಂಡ್ ಕಡಿಮೆ ಮಾಡಿದೆ.", "ta": "சவுண்ட் குறைச்சிட்டேன்."},
+    "pref_like": {
+        "en": "Got it, more {topic} for you.",
+        "hi": "समझ गया, आपके लिए और {topic}।",
+        "kn": "ಸರಿ, ನಿಮಗೆ ಇನ್ನಷ್ಟು {topic}.",
+        "ta": "சரி, உங்களுக்கு இன்னும் {topic}.",
+    },
+    "pref_dislike": {
+        "en": "Noted, less {topic}.",
+        "hi": "ठीक है, {topic} कम सुनाऊँगा।",
+        "kn": "ಸರಿ, {topic} ಕಡಿಮೆ ಮಾಡ್ತೀನಿ.",
+        "ta": "சரி, {topic} குறைச்சுக்கறேன்.",
+    },
+    "profile": {
+        "en": "Here's what I know: you like {likes}{dislikes}.",
+        "hi": "आपको {likes} पसंद है{dislikes}।",
+        "kn": "ನಿಮಗೆ {likes} ಇಷ್ಟ{dislikes}.",
+        "ta": "உங்களுக்கு {likes} பிடிக்கும்{dislikes}.",
+    },
+    "profile_dislikes": {"en": ", and less of {x}", "hi": ", और {x} कम", "kn": ", {x} ಕಡಿಮೆ", "ta": ", {x} கம்மி"},
+    "profile_empty": {
+        "en": "I'm still learning what you like. Tell me, or just skip what you don't.",
+        "hi": "मैं अभी सीख रहा हूँ कि आपको क्या पसंद है। बताइए, या जो पसंद न हो उसे स्किप कीजिए।",
+        "kn": "ನಿಮಗೆ ಏನು ಇಷ್ಟ ಅಂತ ಇನ್ನೂ ಕಲಿಯುತ್ತಿದ್ದೀನಿ. ಹೇಳಿ, ಇಲ್ಲಾಂದ್ರೆ ಸ್ಕಿಪ್ ಮಾಡಿ.",
+        "ta": "உங்களுக்கு என்ன பிடிக்கும்னு இன்னும் கத்துக்கிட்டு இருக்கேன். சொல்லுங்க, இல்லன்னா ஸ்கிப் பண்ணுங்க.",
+    },
+    "not_understood": {
+        "en": "Sorry, could you say that again?",
+        "hi": "माफ़ कीजिए, फिर से बोलेंगे?",
+        "kn": "ಕ್ಷಮಿಸಿ, ಇನ್ನೊಮ್ಮೆ ಹೇಳ್ತೀರಾ?",
+        "ta": "மன்னிக்கணும், இன்னொரு தடவை சொல்றீங்களா?",
+    },
+    "offline": {
+        "en": "I lost the network for a moment. Music keeps playing.",
+        "hi": "नेटवर्क थोड़ी देर के लिए चला गया। म्यूज़िक चलता रहेगा।",
+        "kn": "ನೆಟ್‌ವರ್ಕ್ ಸ್ವಲ್ಪ ಹೊತ್ತು ಹೋಯ್ತು. ಮ್ಯೂಸಿಕ್ ನಡೀತಾ ಇರುತ್ತೆ.",
+        "ta": "நெட்வொர்க் கொஞ்ச நேரம் போயிடுச்சு. மியூசிக் ஓடிக்கிட்டே இருக்கும்.",
+    },
+}
+
+WORDS = {
+    "left": {"en": "left", "hi": "बाएँ", "kn": "ಎಡ", "ta": "இடது"},
+    "right": {"en": "right", "hi": "दाएँ", "kn": "ಬಲ", "ta": "வலது"},
+    "metres": {"en": "{n} metres", "hi": "{n} मीटर", "kn": "{n} ಮೀಟರ್", "ta": "{n} மீட்டர்"},
+    "km": {"en": "{n} kilometres", "hi": "{n} किलोमीटर", "kn": "{n} ಕಿಲೋಮೀಟರ್", "ta": "{n} கிலோமீட்டர்"},
+    "and": {"en": " and ", "hi": " और ", "kn": " ಮತ್ತು ", "ta": " மற்றும் "},
+    # categories
+    "fuel": {"en": "petrol pump", "hi": "पेट्रोल पंप", "kn": "ಪೆಟ್ರೋಲ್ ಬಂಕ್", "ta": "பெட்ரோல் பங்க்"},
+    "atm": {"en": "ATM", "hi": "ATM", "kn": "ATM", "ta": "ATM"},
+    "hospital": {"en": "hospital", "hi": "अस्पताल", "kn": "ಆಸ್ಪತ್ರೆ", "ta": "மருத்துவமனை"},
+    "tea": {"en": "chai spot", "hi": "चाय की दुकान", "kn": "ಟೀ ಅಂಗಡಿ", "ta": "டீ கடை"},
+    "coffee": {"en": "coffee place", "hi": "कॉफ़ी की जगह", "kn": "ಕಾಫಿ ಅಂಗಡಿ", "ta": "காபி கடை"},
+    "dosa": {"en": "dosa place", "hi": "डोसा की जगह", "kn": "ದೋಸೆ ಹೋಟೆಲ್", "ta": "தோசை கடை"},
+    "food": {"en": "place to eat", "hi": "खाने की जगह", "kn": "ಹೋಟೆಲ್", "ta": "ஹோட்டல்"},
+    "toilet": {"en": "public toilet", "hi": "शौचालय", "kn": "ಶೌಚಾಲಯ", "ta": "கழிப்பறை"},
+    "ev": {"en": "EV charger", "hi": "EV चार्जर", "kn": "EV ಚಾರ್ಜರ್", "ta": "EV சார்ஜர்"},
+    # topics
+    "local": {"en": "local news", "hi": "लोकल ख़बरें", "kn": "ಸ್ಥಳೀಯ ಸುದ್ದಿ", "ta": "உள்ளூர் செய்தி"},
+    "tech": {"en": "tech", "hi": "टेक", "kn": "ಟೆಕ್", "ta": "டெக்"},
+    "cricket": {"en": "cricket", "hi": "क्रिकेट", "kn": "ಕ್ರಿಕೆಟ್", "ta": "கிரிக்கெட்"},
+    "business": {"en": "business", "hi": "बिज़नेस", "kn": "ಬಿಸಿನೆಸ್", "ta": "பிசினஸ்"},
+    "movies": {"en": "movies", "hi": "फ़िल्में", "kn": "ಸಿನಿಮಾ", "ta": "சினிமா"},
+    "food_spots": {"en": "food spots", "hi": "खाने की जगहें", "kn": "ಊಟದ ಜಾಗಗಳು", "ta": "சாப்பாட்டு இடங்கள்"},
+    "events": {"en": "events", "hi": "इवेंट्स", "kn": "ಕಾರ್ಯಕ್ರಮಗಳು", "ta": "நிகழ்ச்சிகள்"},
+}
+
+
+def t(key: str, lang: str, **kw) -> str:
+    lang = norm_lang(lang)
+    return S[key].get(lang, S[key]["en"]).format(**kw)
+
+
+def w(key: str, lang: str) -> str:
+    lang = norm_lang(lang)
+    return WORDS[key].get(lang, WORDS[key]["en"])
+
+
+def dist(m: float, lang: str) -> str:
+    if m < 950:
+        n = int(round(m / 50.0) * 50) or 50
+        return w("metres", lang).format(n=n)
+    return w("km", lang).format(n=f"{m / 1000:.1f}".rstrip("0").rstrip("."))
+
+
+def part_of_day(hour: int) -> str:
+    return "morning" if hour < 12 else "afternoon" if hour < 17 else "evening"

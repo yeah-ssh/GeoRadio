@@ -15,3 +15,6 @@ local.properties
 *.wav
 *.pcm
 recordings/
+
+backend/.venv/
+data/georadio.db

@@ -1,0 +1,9 @@
+{
+  "_note": "SAMPLE seed data for the hackathon demo. Replace with real listings (fixtures API, venue calendars) before showing as fact.",
+  "events": [
+    {"title": "a kabaddi league match", "venue": "Koramangala Indoor Stadium", "lat": 12.9370, "lng": 77.6265, "time": "19:00", "days": [0,1,2,3,4,5,6], "topic": "cricket"},
+    {"title": "the weekend farmers' market", "venue": "HSR Layout BDA Complex", "lat": 12.9105, "lng": 77.6375, "time": "08:00", "days": [5,6], "topic": "events"},
+    {"title": "a stand-up comedy night", "venue": "a Koramangala club", "lat": 12.9340, "lng": 77.6150, "time": "20:30", "days": [3,4,5,6], "topic": "events"},
+    {"title": "a cricket match", "venue": "M. Chinnaswamy Stadium", "lat": 12.9788, "lng": 77.5996, "time": "19:30", "days": [0,1,2,3,4,5,6], "topic": "cricket"}
+  ]
+}
