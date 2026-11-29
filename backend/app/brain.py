@@ -74,6 +74,14 @@ def _clean(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 
+def _clamp(text: str, limit: int = 340) -> str:
+    """Spoken answers must stay short: cut at the last sentence end before the limit."""
+    if len(text) <= limit:
+        return text
+    cut = max(text.rfind(c, 0, limit) for c in ".?!।")
+    return text[: cut + 1] if cut > 80 else text[:limit].rsplit(" ", 1)[0] + "."
+
+
 class Brain:
     def __init__(self, session: "Session"):
         self.s = session
@@ -142,7 +150,7 @@ class Brain:
                 return None
             calls = msg.get("tool_calls") or []
             if not calls:
-                answer = _clean(msg.get("content") or "")
+                answer = _clamp(_clean(msg.get("content") or ""))
                 if answer:
                     self.history = (self.history + [{"role": "user", "content": text},
                                                     {"role": "assistant", "content": answer}])[-10:]

@@ -22,22 +22,22 @@ def _local_landmarks(q: str, near: Optional[LatLng]) -> list[dict]:
     if _landmarks is None:
         f = config.DATA / "offices.json"
         _landmarks = [o for o in json.loads(f.read_text())["offices"] if o["kind"] == "tech_park"] if f.exists() else []
-    qt = _tokens(q)
+    qt = tokens(q)
     out = []
     for o in _landmarks:
-        if qt and qt <= _tokens(o["name"]):
+        if qt and qt <= tokens(o["name"]):
             p = (o["lat"], o["lng"])
             out.append({"name": o["name"], "area": "", "address": o["name"], "lat": p[0], "lng": p[1],
                         "distance_m": round(haversine(near, p)) if near else None, "_penalty": -2})
     return out
 
 
-def _tokens(s: str) -> set[str]:
+def tokens(s: str) -> set[str]:
     return set(re.findall(r"[a-z0-9]+", s.lower()))
 
 
 def _score(q: str, name: str, dist_m: float) -> float:
-    qt, nt = _tokens(q), _tokens(name)
+    qt, nt = tokens(q), tokens(name)
     if not qt:
         return 0
     overlap = len(qt & nt) / len(qt)
@@ -50,7 +50,7 @@ async def find_destination(client: httpx.AsyncClient, geocoder: Geocoder, q: str
     q = q.strip(" .?!")
     out: list[dict] = _local_landmarks(q, near)
     for g in geocoder.gazetteer:  # "Koramangala" means the area, not a bar called Koramangala Social
-        if _tokens(g["name"]) == _tokens(q):
+        if tokens(g["name"]) == tokens(q):
             p = (g["lat"], g["lng"])
             out.append({"name": g["name"], "area": "", "address": g["name"], "lat": p[0], "lng": p[1],
                         "distance_m": round(haversine(near, p)) if near else None, "_penalty": -4})

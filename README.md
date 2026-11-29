@@ -21,7 +21,9 @@ cp .env.example .env      # add SARVAM_API_KEY and TOMTOM_API_KEY (both free tie
 ./run.sh --tunnel         # + a free HTTPS URL for your phone (GPS + mic need HTTPS)
 ```
 
-Open it in **Chrome on Android**, tap **Start driving**, allow location and microphone, mount the phone and keep the screen on.
+Open it in **Chrome on Android** and tap **Start driving**. A short check asks for location and the
+microphone (with the exact fix if either is blocked) and has you say "Hey Geo" once to confirm the wake
+word works on your phone. Mount the phone and keep Geo on screen.
 
 | Tab | What it is |
 |---|---|
@@ -39,9 +41,27 @@ Open it in **Chrome on Android**, tap **Start driving**, allow location and micr
 | "Hungry, something to eat?" | "There's Rameshwaram Cafe 800 m ahead on your left. Want me to remind you when we're close?" |
 | "Hey Geo, how long?" / "nearest petrol pump" / "will it rain there?" / "where am I?" | Short answers from live data. |
 | "Be quiet" / "chup" | Geo backs off. It never fills silence on its own when you're moving freely. |
+| "Take me to Phoenix" | Several far-apart matches? "I found Phoenix Marketcity in Whitefield and Phoenix Mall of Asia in Hebbal. Which one?" Say "the second one". |
+| "Take the other route" | Switches to the alternative. Or tap a grey route on the map or in the route preview. |
+| "Set this as home" / "take me home" | Saves where you are (or the place you just reached) as home or work. Long-pressing the map does the same. |
 
 Every proactive line ends in a question, the mic opens automatically for the answer (no wake
 word needed), and your answers tune what Geo offers first next time.
+
+## On screen
+
+- **Signboard** (top): the next turn in highway-sign green, a "Then…" strip for back-to-back turns, and a distance that counts down between GPS updates.
+- **Route preview**: a new trip shows the fastest route and the alternatives with minutes and traffic. Tap one, or let it start by itself after a few seconds.
+- **Geo's sheet** (bottom): drag it between three heights. Collapsed, it shows Geo's voice ribbon (it moves with Geo's voice and yours), the live caption and reply chips. Halfway up, it adds the trip strip and quick actions (home, work, petrol, food, companies). Fully open, it shows the whole conversation and the settings: language, how often Geo chats, voice on/off, "Hey Geo" on/off, and the traffic layer.
+- **Arrival card**: "You've arrived", with buttons to save the place as home or work.
+- **Night**: after 7 pm the map and the UI switch to dark.
+
+## Built not to break mid-drive
+
+- **Dropped connection or page reload**: the server keeps your session for 3 minutes. On reconnect the route, the banner, the conversation and Geo's open question all come back. Messages you send while offline are queued, and a heartbeat notices a dead socket within seconds.
+- **TomTom down or out of quota**: routing falls back to OSRM and Geo tells you live traffic is unavailable. If the Sarvam LLM fails, simple rules answer instead. If text-to-speech fails, the phone's own voice takes over.
+- **Voice**: every state has a timeout, so Geo never gets stuck on "Thinking…". A watchdog restarts the "Hey Geo" recogniser when Chrome quietly kills it, and repeated errors back off instead of hammering the mic.
+- **GPS**: the dot glides between fixes. Inaccurate fixes are ignored, and a chip shows weak GPS or GPS that has dropped. A parked phone is checked before it's reported lost.
 
 ## How it works
 
@@ -68,17 +88,27 @@ Phone (Chrome PWA)                                  Backend (FastAPI, one WebSoc
 ## Develop
 
 ```bash
-cd backend && .venv/bin/python -m pytest -q             # 61 tests, no network
+scripts/check.sh                                         # everything below, plus the browser tests
+cd backend && .venv/bin/python -m pytest -q             # 71 tests, no network
 .venv/bin/python ../scripts/smoke.py                     # checks every live service with your keys
 .venv/bin/python ../scripts/e2e_ride.py demo             # headless demo drive: prints the whole conversation
 .venv/bin/python ../scripts/e2e_ride.py drive            # headless live drive with real TomTom routing
 python3 scripts/build_offices.py                         # refresh the companies snapshot from OSM
 ```
 
+`tests/ui/` drives real Chrome against a real server through:
+- onboarding, including blocked location;
+- search, the route preview, auto-start, and the banner following a moving GPS;
+- surviving a page reload mid-trip, and the offline notice;
+- the demo conversation;
+- a spoken request through the real microphone path: Sarvam TTS makes the audio, Chrome's fake mic plays it, and Sarvam STT hears it.
+
+Screenshots go to `tests/ui/out/`.
+
 ## Honest limitations (hackathon build)
 
 - **Wake word needs the screen on.** Chrome stops recognition when the screen locks, so the app holds a screen wake lock. Some Android phones play a short beep each time recognition restarts. The production fix is a native shell with an on-device wake-word engine (e.g. Porcupine).
-- **You can't interrupt Geo by voice.** The mic is paused while Geo speaks to avoid hearing itself. Tap the orb to cut it off.
+- **You can't interrupt Geo by voice.** The mic is paused while Geo speaks to avoid hearing itself. Tap the voice ribbon to cut it off.
 - The companies snapshot covers Bengaluru; elsewhere Geo falls back to TomTom POI search (names only, plus whatever Wikipedia knows).
 - The Demo tab's jam is scripted, so it's identical every time. The Drive tab is all live data.
 

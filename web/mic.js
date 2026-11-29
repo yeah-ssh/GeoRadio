@@ -8,6 +8,7 @@ export class Mic {
     this.stream = null;
     this.active = null;
     this.mode = "sarvam"; // "sarvam" | "browser" | "none"
+    this.level = 0;       // live input loudness, for the voice ribbon
   }
 
   static browserSTT() { return window.SpeechRecognition || window.webkitSpeechRecognition || null; }
@@ -37,6 +38,7 @@ export class Mic {
   cancel() { this.active && this.active.cancel(); }
 
   async _record({ auto = true, maxMs = 9000, noSpeechMs = 5000, onLevel = () => {} }) {
+    if (this.stream && this.stream.getTracks().some((t) => t.readyState === "ended")) this.stream = null;
     if (!this.stream) {
       this.stream = await navigator.mediaDevices.getUserMedia({
         audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
@@ -52,7 +54,7 @@ export class Mic {
       const finish = (keep) => {
         if (done) return; done = true;
         proc.disconnect(); src.disconnect(); ctx.close();
-        this.active = null;
+        this.active = null; this.level = 0;
         if (!keep || !spoke) return resolve(null);
         resolve({ wav: encodeWav(chunks, ctx.sampleRate, 16000) });
       };
@@ -62,6 +64,7 @@ export class Mic {
         chunks.push(new Float32Array(d));
         let s = 0; for (let i = 0; i < d.length; i++) s += d[i] * d[i];
         const rms = Math.sqrt(s / d.length);
+        this.level = Math.min(1, rms * 9);
         onLevel(rms);
         const now = performance.now();
         if (rms > 0.025) { spoke = true; lastVoice = now; }
@@ -86,7 +89,7 @@ export class Mic {
       rec.onresult = (e) => { result = { text: e.results[0][0].transcript, lang }; };
       rec.onerror = () => {};
       rec.onend = () => { clearTimeout(timer); this.active = null; resolve(result); };
-      rec.start();
+      try { rec.start(); } catch { clearTimeout(timer); this.active = null; resolve(null); }
     });
   }
 }

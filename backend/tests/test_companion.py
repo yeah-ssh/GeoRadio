@@ -171,3 +171,18 @@ def test_declined_reroute_keeps_route_and_opens_companion(session):
         assert time.time() - s.declined_at < 5
 
     asyncio.run(run())
+
+
+def test_same_company_not_offered_twice():
+    from app.companies import Companies
+
+    class C(Companies):
+        def __init__(self):
+            self.offices = [
+                {"name": "Thoughtworks Technologies (India) Pvt Ltd", "lat": 12.92, "lng": 77.62, "chain": False, "kind": "company"},
+                {"name": "Thoughtworks", "lat": 12.921, "lng": 77.621, "chain": False, "kind": "company"},
+                {"name": "Flipkart", "lat": 12.922, "lng": 77.622, "chain": False, "kind": "company"},
+                {"name": "Wipro", "lat": 12.923, "lng": 77.623, "chain": False, "kind": "company"}]
+
+    got = asyncio.run(C().nearby((12.92, 77.62), exclude={"Thoughtworks Technologies"}))
+    assert [c["name"] for c in got] == ["Flipkart", "Wipro"] or "Thoughtworks" not in " ".join(c["name"] for c in got)

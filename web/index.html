@@ -2,108 +2,178 @@
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
-  <meta name="theme-color" content="#0d1117" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#0A6B4B" />
   <title>Geo: talk to your map</title>
   <link rel="manifest" href="manifest.json" />
   <link rel="icon" href="icon.svg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Mukta:wght@400;500;600;700;800&family=Noto+Sans+Kannada:wght@500;700&family=Noto+Sans+Tamil:wght@500;700&display=swap" />
   <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5.6.0/dist/maplibre-gl.css" />
-  <link rel="stylesheet" href="style.css?v=2" />
+  <link rel="stylesheet" href="style.css?v=3" />
   <script src="https://unpkg.com/maplibre-gl@5.6.0/dist/maplibre-gl.js"></script>
 </head>
-<body data-geo="idle">
-  <div id="map"></div>
+<body data-geo="idle" data-mode="drive" data-nav="off">
+  <div id="map" aria-label="Map"></div>
 
-  <!-- top: search (idle) or turn banner (navigating) -->
-  <div id="top">
-    <form id="searchForm" class="search" autocomplete="off">
-      <span class="search-ico" aria-hidden="true">
-        <svg viewBox="0 0 24 24" width="20" height="20"><circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M16.5 16.5L21 21" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>
-      </span>
-      <input id="searchInput" type="search" placeholder="Where to? Or say “Hey Geo, take me to…”" enterkeyhint="go" />
-      <ul id="results" hidden></ul>
+  <!-- top: search while idle, the green signboard while navigating -->
+  <header id="top">
+    <form id="searchForm" class="search" autocomplete="off" role="search">
+      <i data-i="search" data-s="20"></i>
+      <input id="searchInput" type="search" placeholder="Where to?" enterkeyhint="go" aria-label="Search for a place"
+             aria-controls="results" aria-autocomplete="list" />
+      <button id="searchClear" type="button" class="icon-btn" aria-label="Clear search" hidden><i data-i="x" data-s="18"></i></button>
+      <ul id="results" role="listbox" hidden></ul>
     </form>
-    <div id="banner" hidden>
+    <div id="banner" class="banner" hidden aria-live="polite">
       <div id="bArrow" class="b-arrow"></div>
       <div class="b-text">
         <div id="bDist" class="b-dist"></div>
         <div id="bStreet" class="b-street"></div>
       </div>
     </div>
-  </div>
+    <div id="bThen" class="b-then" hidden></div>
+    <div id="gpsChip" class="gps-chip" hidden></div>
+  </header>
 
-  <!-- right-side controls -->
-  <div id="controls">
-    <div class="tabs" role="tablist">
-      <button id="tabDrive" class="tab active" role="tab">Drive</button>
-      <button id="tabDemo" class="tab" role="tab">Demo</button>
+  <!-- right rail -->
+  <nav id="rail" aria-label="Map controls">
+    <div class="seg" role="tablist" aria-label="Mode">
+      <button id="tabDrive" role="tab" aria-selected="true">Drive</button>
+      <button id="tabDemo" role="tab" aria-selected="false">Demo</button>
     </div>
-    <select id="lang" title="Geo's language">
-      <option value="en">EN</option>
-      <option value="hi">हि</option>
-      <option value="kn">ಕ</option>
-      <option value="ta">த</option>
-    </select>
-    <button id="btnTraffic" class="fab on" title="Live traffic">
-      <svg viewBox="0 0 24 24" width="20" height="20"><rect x="7" y="2.5" width="10" height="19" rx="3" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="7.5" r="1.7" fill="#e5383b"/><circle cx="12" cy="12" r="1.7" fill="#fcbf49"/><circle cx="12" cy="16.5" r="1.7" fill="#2dc653"/></svg>
-    </button>
-    <button id="btnOverview" class="fab" title="Route overview" hidden>
-      <svg viewBox="0 0 24 24" width="20" height="20"><path d="M4 18c3-8 6 2 9-6s4-6 7-6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/><circle cx="4" cy="18" r="2" fill="currentColor"/><circle cx="20" cy="6" r="2" fill="currentColor"/></svg>
-    </button>
-    <button id="btnCenter" class="fab" title="Re-centre" hidden>
-      <svg viewBox="0 0 24 24" width="20" height="20"><path d="M12 2l7 19-7-4-7 4z" fill="currentColor"/></svg>
-    </button>
-  </div>
+    <button id="btnTraffic" class="fab on" aria-pressed="true" aria-label="Live traffic layer"><i data-i="traffic-cone"></i></button>
+    <button id="btnOverview" class="fab" aria-label="Show whole route" hidden><i data-i="route"></i></button>
+    <button id="btnCenter" class="fab" aria-label="Back to my location" hidden><i data-i="locate-fixed"></i></button>
+  </nav>
 
-  <!-- Geo -->
-  <section id="sheet">
-    <div class="sheet-head">
-      <button id="orb" class="orb" aria-label="Talk to Geo"><span class="orb-core"></span><span class="orb-ring"></span></button>
-      <div class="status-wrap">
-        <div id="status" class="status">Geo</div>
-        <div id="where" class="where">Finding you…</div>
+  <div id="toasts" aria-live="polite"></div>
+
+  <!-- route preview: shown when a new trip starts; it starts by itself after a few seconds -->
+  <section id="preview" class="card" hidden aria-label="Route preview">
+    <div class="pv-head">
+      <div>
+        <h2 id="pvName"></h2>
+        <p id="pvArea" class="muted"></p>
       </div>
-      <div id="demoCtl" class="demo-ctl" hidden>
-        <button id="demoPlay" class="mini" title="Pause / play">❚❚</button>
-        <button class="mini speed" data-x="3">3×</button>
-        <button class="mini speed active" data-x="6">6×</button>
-        <button class="mini speed" data-x="12">12×</button>
-        <button id="demoRestart" class="mini" title="Restart demo">↺</button>
-      </div>
+      <button id="pvCancel" class="icon-btn" aria-label="Cancel trip"><i data-i="x"></i></button>
     </div>
-    <p id="geoLine" class="geo-line">Hi, I'm Geo, your co-passenger. Tell me where we're going, ask me anything about the road, or just say “Hey Geo”.</p>
-    <p id="youLine" class="you-line"></p>
-    <div id="chips" class="chips"></div>
-    <div id="trip" class="trip" hidden>
-      <div><b id="tEta">-</b><span>min</span></div>
-      <div><b id="tArrive">-</b><span>arrive</span></div>
-      <div><b id="tKm">-</b><span>km</span></div>
-      <div id="tDelayBox"><b id="tDelay">-</b><span>min traffic</span></div>
-      <button id="btnStop" class="stop" title="End navigation">End</button>
-    </div>
-    <form id="askForm" class="ask" autocomplete="off">
-      <input id="askInput" placeholder="Passenger? Type to Geo…" />
-    </form>
+    <ul id="pvRoutes" class="pv-routes"></ul>
+    <button id="pvGo" class="btn-go">
+      <svg class="ring" viewBox="0 0 36 36" aria-hidden="true"><circle cx="18" cy="18" r="15" /></svg>
+      <span>Start</span>
+    </button>
   </section>
 
-  <!-- start: one tap unlocks audio + mic + GPS (browsers need a gesture) -->
-  <div id="start">
-    <div class="start-card">
-      <div class="logo"><span class="orb-core"></span></div>
-      <h1>Geo</h1>
-      <p class="tag">Your co-passenger for Indian roads.<br />Talk to your map, and it talks back.</p>
-      <ul class="how">
-        <li><b>“Hey Geo, take me to Manyata Tech Park”</b></li>
-        <li>Live traffic heads-ups, and it asks before rerouting</li>
-        <li>Stuck in a jam? Geo asks what you'd like to hear: companies around you, food, local news</li>
-        <li>English · हिन्दी · ಕನ್ನಡ · தமிழ்</li>
-      </ul>
-      <button id="btnStart" class="btn-primary">Start driving</button>
-      <button id="btnDemo" class="btn-secondary">Watch the demo ride</button>
-      <p class="fine">Allow location and microphone. Keep the screen on in a phone mount. Geo is hands-free, so never touch the phone while driving.</p>
+  <!-- arrival / dropped pin -->
+  <section id="placeCard" class="card" hidden aria-label="Place">
+    <div class="pv-head">
+      <div>
+        <h2 id="pcTitle"></h2>
+        <p id="pcSub" class="muted"></p>
+      </div>
+      <button id="pcClose" class="icon-btn" aria-label="Close"><i data-i="x"></i></button>
+    </div>
+    <div id="pcActions" class="pc-actions"></div>
+  </section>
+
+  <!-- Geo -->
+  <section id="sheet" data-snap="peek" aria-label="Geo">
+    <button id="handle" class="handle" aria-label="Show more"><span></span></button>
+    <div class="peek">
+      <div class="geo-head">
+        <button id="talk" class="talk" aria-label="Talk to Geo">
+          <canvas id="ribbon"></canvas>
+        </button>
+        <div class="geo-meta">
+          <div id="status" class="status">Geo</div>
+          <div id="where" class="where">Finding you…</div>
+        </div>
+        <button id="btnSettings" class="icon-btn" aria-label="Settings" aria-expanded="false"><i data-i="settings-2"></i></button>
+      </div>
+      <div id="demoBar" class="demo-bar" hidden>
+        <div class="demo-track"><div id="demoJams"></div><div id="demoFill"></div></div>
+        <div class="demo-ctl">
+          <button id="demoPlay" class="mini" aria-label="Pause"><i data-i="pause" data-s="16"></i></button>
+          <button class="mini speed" data-x="3">3×</button>
+          <button class="mini speed active" data-x="6">6×</button>
+          <button class="mini speed" data-x="12">12×</button>
+          <button id="demoRestart" class="mini" aria-label="Restart demo"><i data-i="rotate-ccw" data-s="16"></i></button>
+        </div>
+      </div>
+      <p id="geoLine" class="geo-line" aria-live="polite"></p>
+      <p id="youLine" class="you-line"></p>
+      <div id="chips" class="chips"></div>
+    </div>
+    <div class="half">
+      <div id="trip" class="trip" hidden>
+        <div><b id="tEta">-</b><span>min</span></div>
+        <div><b id="tArrive">-</b><span>arrive</span></div>
+        <div><b id="tKm">-</b><span>km left</span></div>
+        <div id="tDelayBox"><b id="tDelay">-</b><span>min in traffic</span></div>
+        <button id="btnStop" class="end">End</button>
+      </div>
+      <div id="quick" class="quick"></div>
+      <form id="askForm" class="ask" autocomplete="off">
+        <input id="askInput" placeholder="Type to Geo" aria-label="Type a message to Geo" enterkeyhint="send" />
+      </form>
+    </div>
+    <div class="full">
+      <div id="settings" class="settings" hidden>
+        <div class="set-row"><span>Language</span>
+          <div class="seg small" id="setLang">
+            <button data-v="en">EN</button><button data-v="hi">हि</button><button data-v="kn">ಕ</button><button data-v="ta">த</button>
+          </div>
+        </div>
+        <div class="set-row"><span>How often Geo chats</span>
+          <div class="seg small" id="setChat">
+            <button data-v="quiet">Quiet</button><button data-v="normal">Normal</button><button data-v="chatty">Chatty</button>
+          </div>
+        </div>
+        <label class="set-row"><span>Geo's voice</span><input type="checkbox" id="setVoice" class="switch" checked /></label>
+        <label class="set-row"><span>Listen for “Hey Geo”</span><input type="checkbox" id="setWake" class="switch" checked /></label>
+        <label class="set-row"><span>Live traffic on the map</span><input type="checkbox" id="setTraffic" class="switch" checked /></label>
+        <p class="muted small-print">Home and work: say “Hey Geo, set this as home”, or long-press the map.</p>
+      </div>
+      <h3 class="hist-title">Conversation</h3>
+      <ol id="history" class="history"></ol>
+    </div>
+  </section>
+
+  <!-- start + permission checks -->
+  <div id="start" role="dialog" aria-modal="true" aria-labelledby="startTitle">
+    <div class="sign">
+      <div class="sign-inner">
+        <h1 id="startTitle">Geo</h1>
+        <p class="sign-sub">A co-passenger for Indian roads. Ask it anything while you drive.</p>
+        <div class="sign-ribbon"><canvas id="startRibbon"></canvas></div>
+
+        <div id="stepIntro">
+          <ul class="sign-lines">
+            <li><i data-i="mic" data-s="20"></i><span>Say “Hey Geo, take me to Manyata Tech Park”</span></li>
+            <li><i data-i="car-front" data-s="20"></i><span>Live traffic heads-ups. It asks before rerouting.</span></li>
+            <li><i data-i="building-2" data-s="20"></i><span>Stuck in a jam? Hear about companies around you, food or local news.</span></li>
+          </ul>
+          <button id="btnStart" class="btn-primary">Start driving</button>
+          <button id="btnDemo" class="btn-ghost">Watch the demo ride</button>
+          <p class="fine">English, हिन्दी, ಕನ್ನಡ and தமிழ். Keep the phone in a mount; Geo is hands-free.</p>
+        </div>
+
+        <div id="stepChecks" hidden>
+          <ol class="checks">
+            <li id="ckLoc"><span class="ck-ico"></span><div><b>Location</b><p></p></div></li>
+            <li id="ckMic"><span class="ck-ico"></span><div><b>Microphone</b><p></p></div></li>
+            <li id="ckWake"><span class="ck-ico"></span><div><b>Say “Hey Geo”</b><p></p></div></li>
+          </ol>
+          <button id="btnRetry" class="btn-ghost" hidden>Try again</button>
+          <button id="btnGo" class="btn-primary" hidden>Let's go</button>
+          <button id="btnSkip" class="btn-ghost" hidden>Skip</button>
+        </div>
+      </div>
     </div>
   </div>
 
-  <script type="module" src="app.js?v=2"></script>
+  <script type="module" src="app.js?v=3"></script>
 </body>
 </html>

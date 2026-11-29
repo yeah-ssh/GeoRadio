@@ -432,3 +432,26 @@ S.setdefault("pref_like", {
 })
 WORDS.setdefault("companies", {"en": "companies", "hi": "कंपनियाँ", "kn": "ಕಂಪನಿಗಳು", "ta": "கம்பெனிகள்"})
 WORDS.setdefault("news", {"en": "news", "hi": "ख़बरें", "kn": "ಸುದ್ದಿ", "ta": "செய்தி"})
+
+
+S.update({
+    "place_saved": {"en": "Saved. I'll remember this as {label}.", "hi": "सेव कर लिया। इसे {label} के तौर पर याद रखूँगा।",
+                    "kn": "ಉಳಿಸಿದೆ. ಇದನ್ನು {label} ಅಂತ ನೆನಪಿಟ್ಟುಕೊಳ್ತೀನಿ.", "ta": "சேமிச்சிட்டேன். இதை {label}ன்னு ஞாபகம் வெச்சுக்கறேன்."},
+    "place_unknown": {
+        "en": "I don't know where {label} is yet. When you're there, say: Hey Geo, set this as {label}.",
+        "hi": "मुझे अभी {label} का पता नहीं है। वहाँ पहुँचकर बोलिए: Hey Geo, इसे {label} सेट करो।",
+        "kn": "{label} ಎಲ್ಲಿದೆ ಅಂತ ಇನ್ನೂ ಗೊತ್ತಿಲ್ಲ. ಅಲ್ಲಿದ್ದಾಗ ಹೇಳಿ: Hey Geo, ಇದನ್ನು {label} ಆಗಿ ಸೆಟ್ ಮಾಡು.",
+        "ta": "{label} எங்கேன்னு இன்னும் தெரியல. அங்க இருக்கும்போது சொல்லுங்க: Hey Geo, இதை {label}ஆ செட் பண்ணு.",
+    },
+    "which_one3": {"en": "I found {a}, {b}, and {c}. Which one?", "hi": "मुझे {a}, {b} और {c} मिले। कौन सा?",
+                   "kn": "{a}, {b} ಮತ್ತು {c} ಸಿಕ್ಕಿದೆ. ಯಾವುದು?", "ta": "{a}, {b}, {c} கிடைச்சது. எது?"},
+    "route_chosen": {"en": "Okay, taking the route via {via}. About {min} minutes.", "hi": "ठीक है, {via} वाला रास्ता लेते हैं। करीब {min} मिनट।",
+                     "kn": "ಸರಿ, {via} ದಾರಿಯಲ್ಲಿ ಹೋಗೋಣ. ಸುಮಾರು {min} ನಿಮಿಷ.", "ta": "சரி, {via} வழியா போலாம். சுமார் {min} நிமிஷம்."},
+    "no_other_route": {"en": "This is the only good route right now.", "hi": "अभी यही सबसे अच्छा रास्ता है।",
+                       "kn": "ಈಗ ಇದೇ ಒಳ್ಳೆಯ ದಾರಿ.", "ta": "இப்போ இதுதான் நல்ல வழி."},
+})
+WORDS.update({
+    "home": {"en": "home", "hi": "घर", "kn": "ಮನೆ", "ta": "வீடு"},
+    "office": {"en": "work", "hi": "ऑफ़िस", "kn": "ಆಫೀಸ್", "ta": "ஆபீஸ்"},
+    "in": {"en": " in ", "hi": ", ", "kn": ", ", "ta": ", "},
+})

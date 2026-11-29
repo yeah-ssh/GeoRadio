@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import json
 import logging
 import re
 import time
@@ -27,20 +28,24 @@ from .events import Events, spoken_time
 from .geo import LatLng, haversine, point_at, project
 from .geocode import Geocoder
 from .i18n import dist, maneuver, norm_lang, options_phrase, t, w
-from .intents import Intent, choose, classify, wants_another, wants_more, yes_no
+from .intents import Intent, choose, classify, ordinal, wants_another, wants_more, yes_no
 from .news import News
 from .places import Places
 from .prefs import Prefs
 from .sarvam import Sarvam
-from .search import find_destination
-from .traffic import Route, alt_name, detect, make_provider, same_path
+from .search import find_destination, tokens
+from .traffic import OsrmProvider, Route, TomTomProvider, alt_name, detect, make_provider, same_path
 from .weather import Weather
 
 log = logging.getLogger("georadio.session")
 CHOICE_TOPICS = ["companies", "food", "news"]
 # Commands answered instantly and deterministically; everything else goes to the LLM brain.
 FAST_INTENTS = {"quiet", "stop_nav", "skip", "destination", "eta", "traffic", "nearby", "where", "companies",
-                "news", "weather", "profile"}
+                "news", "weather", "profile", "save_place", "other_route"}
+
+
+async def _drop(_msg: dict) -> None:  # socket gone: messages go nowhere until the phone reconnects
+    return None
 
 
 @dataclass
@@ -88,6 +93,14 @@ class Session:
         self.quiet_until = 0.0
         self.last_ask = 0.0
         self.said: dict[str, set] = {"companies": set(), "food": set()}
+        self.recent: list[dict] = []
+        self.log: list[dict] = []            # conversation history, replayed after a reconnect
+        self.last_question: Optional[Item] = None
+        self.detached_at: Optional[float] = None
+        self.chattiness = "normal"           # quiet | normal | chatty
+        self.voice_muted = False
+        self._notified: set[str] = set()
+        self._fallback = None
         self.reset_nav()
         from .brain import Brain  # local import to avoid a cycle
         self.brain = Brain(self)
@@ -110,6 +123,8 @@ class Session:
         self.poi_target: Optional[dict] = None
         self.arrived = False
         self.announcing = False  # true while Geo is setting up a new route (turn cues wait for the intro)
+        self.cue_hold_until = 0.0
+        self.others: list[Route] = []  # alternative routes the driver can pick
 
     @property
     def nav_active(self) -> bool:
@@ -126,14 +141,46 @@ class Session:
         except Exception as e:  # socket closed
             log.debug("send failed: %s", e)
 
+    def attach(self, send: Callable[[dict], Awaitable[None]]) -> None:
+        """A reconnecting phone takes over this session (route, open question and history survive)."""
+        self._send = send
+        self.detached_at = None
+        self.director.current = None  # whatever was playing never reached the phone
+
+    def detach(self, send) -> None:
+        if self._send is send:
+            self._send = _drop
+            self.detached_at = time.time()
+
+    @property
+    def detached(self) -> bool:
+        return self.detached_at is not None
+
+    async def notice(self, key: str, text: str, level: str = "warn", once: bool = True) -> None:
+        if once and key in self._notified:
+            return
+        self._notified.add(key)
+        await self.send({"type": "notice", "key": key, "level": level, "text": text})
+
+    def _say_msg(self, item: Item, audio) -> dict:
+        p = item.pending or {}
+        opts = p.get("options")
+        if p.get("type") == "pick_place":
+            opts = [{"name": o["name"], "area": o.get("area", "")} for o in opts]
+        return {"type": "say", "id": item.id, "text": item.text, "lang": item.lang, "kind": item.kind,
+                "priority": item.priority, "expect_reply": item.expect_reply, "asks": p.get("type"),
+                "topic": p.get("topic"), "options": opts, "audio": audio}
+
     async def _play_item(self, item: Item, _start: bool) -> None:
         if item.pending:  # people answer before the question finishes ("haan" mid-sentence)
             self.pending = {**item.pending, "expires": time.time() + 60}
-        audio = await self.svc.sarvam.tts(item.text, item.lang)
-        await self.send({"type": "say", "id": item.id, "text": item.text, "lang": item.lang,
-                         "kind": item.kind, "priority": item.priority, "expect_reply": item.expect_reply,
-                         "asks": (item.pending or {}).get("type"), "topic": (item.pending or {}).get("topic"),
-                         "options": (item.pending or {}).get("options"), "audio": audio})
+            self.last_question = item
+        self._log("geo", item.text)
+        audio = None if self.voice_muted else await self.svc.sarvam.tts(item.text, item.lang)
+        await self.send(self._say_msg(item, audio))
+
+    def _log(self, who: str, text: str) -> None:
+        self.log = (self.log + [{"who": who, "text": text, "ts": round(time.time())}])[-30:]
 
     async def _stop_item(self, item_id: int) -> None:
         await self.send({"type": "stop_say", "id": item_id})
@@ -165,7 +212,13 @@ class Session:
             asyncio.create_task(self._guarded(self.start_navigation(
                 query=msg.get("query"), place=msg.get("place"))))
         elif typ == "stop_nav":
-            await self.stop_navigation()
+            await self.stop_navigation(announce=not msg.get("quiet"))
+        elif typ == "choose_route":
+            await self.choose_route(int(msg.get("idx", 0)))
+        elif typ == "save_place":
+            await self.save_place(msg.get("label", "home"), msg.get("place"))
+        elif typ == "set_prefs":
+            self.set_prefs(msg)
         elif typ == "say_done":
             item = self.director.done(int(msg.get("id", -1)))
             if item and item.pending and msg.get("completed", True):
@@ -188,7 +241,9 @@ class Session:
     async def on_hello(self, msg: dict) -> None:
         self.user = str(msg.get("user_id") or "anon")[:64]
         self.lang = norm_lang(msg.get("lang"))
+        self.set_prefs(msg.get("prefs") or {})
         mode = "demo" if msg.get("mode") == "demo" else "drive"
+        resumed = mode == self.mode and (self.greeted or self.route is not None)
         if mode != self.mode:
             self.mode = mode
             self.reset_nav()
@@ -196,7 +251,8 @@ class Session:
             self.pending = None
             self.director.drop(lambda _i: True)
             await self.director.interrupt()
-        self.provider = make_provider(self.svc.client, self.mode)
+        if not resumed:
+            self.provider = make_provider(self.svc.client, self.mode)
         info = {}
         if self.mode == "demo":
             d = self.provider.data
@@ -204,10 +260,71 @@ class Session:
                           "office": {"name": "HSR Layout office", "lat": d["end"][0], "lng": d["end"][1]}}
             info = {"demo": {"start": d["start"], "end": d["end"]}}
         else:
-            self.saved = {}
+            self._load_places()
         if self._task is None:
             self._task = asyncio.create_task(self._loop())
-        await self.send({"type": "hello", "mode": self.mode, "features": config.features(), **info})
+        await self.send({"type": "hello", "mode": self.mode, "features": config.features(), "resumed": resumed,
+                         "saved": self.saved if self.mode == "drive" else {}, "recent": self.recent,
+                         "history": self.log[-12:] if resumed else [], **info})
+        if resumed:
+            await self.replay()
+
+    async def replay(self) -> None:
+        """After a reconnect: put the route, the banner and Geo's open question back on the phone."""
+        if self.route is not None and self.dest:
+            await self.send(self._route_msg(force=True))
+            await self.send(self.nav_status())
+        q = self.last_question
+        if self.pending and q is not None and q.pending and q.pending.get("type") == self.pending.get("type"):
+            self.pending["expires"] = time.time() + 60
+            await self.send({**self._say_msg(q, None), "replay": True})
+
+    # ------------------------------------------------------------ saved + recent places, settings
+    def _load_places(self) -> None:
+        facts = self.svc.prefs.facts(self.user)
+        self.saved = {}
+        for k, v in facts.items():
+            if k.startswith("place:"):
+                try:
+                    self.saved[k[6:]] = json.loads(v)
+                except ValueError:
+                    pass
+        try:
+            self.recent = json.loads(facts.get("recent", "[]"))
+        except ValueError:
+            self.recent = []
+
+    async def save_place(self, label: str, place: Optional[dict] = None) -> None:
+        label = "office" if label in ("work", "office") else "home"
+        if place is None:
+            if self.arrived and self.dest:
+                place = self.dest
+            elif self.pos:
+                loc = await self.svc.geocoder.reverse(self.pos)
+                place = {"name": loc.get("locality") or w(label, self.lang), "lat": self.pos[0], "lng": self.pos[1]}
+            else:
+                self.say("offline", P1)
+                return
+        place = {"name": place["name"], "lat": float(place["lat"]), "lng": float(place["lng"]),
+                 "area": place.get("area") or ""}
+        self.saved[label] = place
+        if self.mode == "drive":
+            self.svc.prefs.set_fact(self.user, f"place:{label}", json.dumps(place))
+        self.say("place_saved", P1, label=w(label, self.lang))
+        await self.send({"type": "saved", "saved": self.saved})
+
+    def _add_recent(self, place: dict) -> None:
+        if self.mode != "drive":
+            return
+        item = {k: place.get(k) for k in ("name", "area", "lat", "lng")}
+        self.recent = ([item] + [r for r in self.recent if r.get("name") != item["name"]])[:6]
+        self.svc.prefs.set_fact(self.user, "recent", json.dumps(self.recent))
+
+    def set_prefs(self, p: dict) -> None:
+        if p.get("chattiness") in ("quiet", "normal", "chatty"):
+            self.chattiness = p["chattiness"]
+        if "voice_muted" in p:
+            self.voice_muted = bool(p["voice_muted"])
 
     async def greet(self) -> None:
         if self.greeted or self.mode != "drive":
@@ -304,15 +421,41 @@ class Session:
                 "arrive_at": (datetime.now() + timedelta(seconds=rem_s)).strftime("%H:%M"),
                 "delay_min": max(0, round((rem_s - free_s) / 60)),
                 "next": {"maneuver": nxt.maneuver, "street": nxt.street, "message": nxt.message,
-                         "dist_m": round(nxt.offset_m - self.pos_m)} if nxt else None,
+                         "dist_m": round(nxt.offset_m - self.pos_m), "offset_m": round(nxt.offset_m)} if nxt else None,
+                "then": ({"maneuver": nx2.maneuver, "street": nx2.street}
+                         if nxt and (nx2 := r.next_instruction(nxt.offset_m + 1)) and nx2.offset_m - nxt.offset_m < 400
+                         else None),
                 "street": r.street_at(self.pos_m), "dest": self.dest["name"] if self.dest else None}
 
     async def fetch_routes(self) -> list[Route]:
         dest = (self.dest["lat"], self.dest["lng"])
-        if hasattr(self.provider, "all_routes"):
-            return await self.provider.all_routes(self.pos, dest)
-        main, alt = await self.provider.routes(self.pos, dest, self.rerouted)
-        return [main] + ([alt] if alt else [])
+        try:
+            if hasattr(self.provider, "all_routes"):
+                return await self.provider.all_routes(self.pos, dest)
+            main, alt = await self.provider.routes(self.pos, dest, self.rerouted)
+            return [main] + ([alt] if alt else [])
+        except Exception as e:
+            if not isinstance(self.provider, TomTomProvider):
+                raise
+            # TomTom down or out of free quota: keep navigating without live traffic
+            log.warning("TomTom failed (%s); falling back to OSRM", e)
+            await self.notice("traffic_down", "Live traffic is unavailable right now. Routing still works, "
+                                              "but without traffic delays.")
+            self._fallback = self._fallback or OsrmProvider(self.svc.client)
+            main, _ = await self._fallback.routes(self.pos, dest)
+            return [main]
+
+    def _route_msg(self, force: bool = False) -> dict:
+        alts = []
+        for r in self.others:
+            alts.append({**r.to_client(), "via": alt_name(self.route, r),
+                         "minutes": max(1, round(r.travel_s / 60)), "km": round(r.length_m / 1000, 1)})
+        main = self.route.to_client()
+        main.update({"via": self.route.street_at(min(self.route.length_m / 2, self.pos_m + 2000)),
+                     "minutes": max(1, round(self.route.remaining_s(self.pos_m) / 60)),
+                     "km": round((self.route.length_m - self.pos_m) / 1000, 1)})
+        return {"type": "route", "main": main, "alt": alts[0] if alts else None, "alts": alts,
+                "dest": self.dest, "rerouted": self.rerouted, "replay": force}
 
     async def poll_route(self, force: bool = False) -> None:
         if not self.pos or not self.dest:
@@ -326,7 +469,7 @@ class Session:
         except Exception as e:
             log.warning("routing failed: %s", e)
             return
-        if not routes or not self.dest:
+        if not routes or not self.dest or not self.pos:
             return
         # stay on the route the driver is on (incl. one they chose); the rest are alternatives
         cur = routes[0]
@@ -338,6 +481,7 @@ class Session:
                     break
         others = sorted((r for r in routes if r is not cur), key=lambda r: r.travel_s)
         alt = others[0] if others and others[0].travel_s < cur.travel_s else None
+        self.others = others
         changed = (self.route is None or abs(cur.length_m - self.route.length_m) > 5
                    or len(cur.sections) != len(self.route.sections)
                    or (alt is None) != (self.alt is None))
@@ -350,8 +494,7 @@ class Session:
         self.turns_cued |= {(round(i.offset_m / 10), s) for i in cur.instructions for s in ("far", "near")
                             if i.offset_m <= self.pos_m + 30}
         if changed or force:
-            await self.send({"type": "route", "main": cur.to_client(), "alt": alt.to_client() if alt else None,
-                             "dest": self.dest, "rerouted": self.rerouted})
+            await self.send(self._route_msg())
         self.check_faster_route()
 
     def check_traffic(self) -> None:
@@ -390,7 +533,7 @@ class Session:
                  {"type": "reroute", "via": via}, P0, kind="traffic")
 
     def check_turns(self) -> None:
-        if self.announcing:
+        if self.announcing or time.time() < self.cue_hold_until:
             return
         r, here = self.route, self.pos_m
         ins = [i for i in r.instructions if i.offset_m > here + 15 and i.maneuver != "DEPART"]
@@ -438,6 +581,8 @@ class Session:
             return
         if self.route.length_m - self.pos_m < 50:
             self.arrived = True
+            self.pending, self.jam, self.declined_at = None, None, 0.0
+            self.director.drop(lambda i: i.kind == "companion")
             self.say("arrived", P1, kind="arrived", dest=self.dest["name"])
             asyncio.create_task(self.send({"type": "arrived", "dest": self.dest}))
 
@@ -457,6 +602,14 @@ class Session:
                     if announce:
                         self.say("dest_unknown", P1, q=q)
                     return {"error": f"could not find {q}"}
+                options = self._ambiguous(q, found)
+                if options:
+                    if not announce:
+                        return {"ambiguous": [{"name": o["name"], "area": o.get("area"),
+                                               "km_away": round((o.get("distance_m") or 0) / 1000, 1)} for o in options],
+                                "note": "ask the driver which one, then call start_navigation with a more specific name"}
+                    self.ask_which(options)
+                    return {"asked": "which one"}
                 place = found[0]
         self.reset_nav()
         self.announcing = True
@@ -485,12 +638,55 @@ class Session:
                      area=t("nav_area", self.lang, area=area) if show_area else "",
                      km=info["km"], min=info["minutes"], traffic=traffic)
         self.announcing = False
+        if self.pending and self.pending.get("type") in ("destination", "pick_place"):
+            self.pending = None
+        if not announce:
+            self.cue_hold_until = time.time() + 6  # let the LLM's own answer go first
+        self._add_recent(self.dest)
         await self.send(self.nav_status())
         return info
 
+    def _ambiguous(self, q: str, found: list[dict]) -> list[dict]:
+        """Several equally good matches far apart ("Phoenix mall": Whitefield or Rajajinagar?)."""
+        qt = tokens(q)
+        good = [f for f in found if qt and qt <= tokens(f"{f['name']} {f.get('area', '')}")]
+        if len(good) < 2:
+            return []
+        a = good[0]
+        far = [g for g in good[1:] if haversine((a["lat"], a["lng"]), (g["lat"], g["lng"])) > 2500]
+        return [a] + far[:2] if far else []
+
+    def _label(self, o: dict) -> str:
+        area = o.get("area") or ""
+        return o["name"] + (w("in", self.lang) + area if area and area.lower() not in o["name"].lower() else "")
+
+    def ask_which(self, options: list[dict]) -> None:
+        names = [self._label(o) for o in options]
+        key = "which_one3" if len(names) == 3 else "which_one"
+        self.ask(t(key, self.lang, a=names[0], b=names[1], c=names[2] if len(names) > 2 else ""),
+                 {"type": "pick_place", "options": options}, kind="nav")
+
+    async def choose_route(self, idx: int) -> None:
+        """Driver picked an alternative (tap on the preview, or "take the other route")."""
+        if not self.nav_active or not (0 <= idx < len(self.others)):
+            self.say("no_other_route", P1)
+            return
+        new = self.others[idx]
+        via = alt_name(self.route, new) or new.street_at(new.length_m / 2) or "the other road"
+        self.others = [self.route] + [r for i, r in enumerate(self.others) if i != idx]
+        self.route, self.alt, self.rerouted = new, None, True
+        self.route.label = "main"
+        self.pos_m = project(self.pos, new.points, new.cum)[0]
+        self.turns_cued = {(round(i.offset_m / 10), s) for i in new.instructions
+                           for s in ("far", "near") if i.offset_m <= self.pos_m + 30}
+        await self.send(self._route_msg())
+        await self.send(self.nav_status())
+        self.say("route_chosen", P1, kind="nav", via=via, min=max(1, round(new.remaining_s(self.pos_m) / 60)))
+
     async def stop_navigation(self, announce: bool = True) -> None:
         self.reset_nav()
-        await self.send({"type": "route", "main": None, "alt": None, "dest": None})
+        self.pending = None
+        await self.send({"type": "route", "main": None, "alt": None, "alts": [], "dest": None})
         if announce:
             self.say("nav_stopped", P1, kind="nav")
 
@@ -505,8 +701,8 @@ class Session:
         self.pos_m = project(self.pos, self.route.points, self.route.cum)[0]
         self.turns_cued = {(round(i.offset_m / 10), s) for i in self.route.instructions
                            for s in ("far", "near") if i.offset_m <= self.pos_m + 30}
-        await self.send({"type": "route", "main": self.route.to_client(), "alt": None, "dest": self.dest,
-                         "rerouted": True})
+        self.others = [r for r in self.others if r is not self.route]
+        await self.send(self._route_msg())
         self.say("reroute_yes", P1, via=via or self.route.street_at(self.pos_m + 300) or "the new route")
         return via
 
@@ -519,13 +715,13 @@ class Session:
     def companion_tick(self) -> None:
         now = time.time()
         if (self.pending or self.director.talking or self.director.queued() or now < self.quiet_until
-                or not self.greeted or self.arrived):
+                or not self.greeted or self.arrived or self.detached or self.chattiness == "quiet"):
             return
         just_declined = 0 < now - self.declined_at < 120
         if not (self.stuck() or just_declined):
             return
         if (self.director.idle_for() < self._pace("COMPANION_QUIET_S")
-                or now - self.last_ask < self._pace("COMPANION_ASK_GAP_S")):
+                or now - self.last_ask < self._pace("COMPANION_ASK_GAP_S") * (0.5 if self.chattiness == "chatty" else 1)):
             return
         self.last_ask = now
         self.declined_at = 0
@@ -645,6 +841,8 @@ class Session:
                 log.exception("conversation turn failed")
                 self.say("not_understood", P1)
                 await self.director.pump()
+            finally:
+                await self.send({"type": "turn_done"})
 
     async def on_audio(self, msg: dict) -> None:
         try:
@@ -668,6 +866,7 @@ class Session:
             return
         if lang:
             self.lang = norm_lang(lang)
+        self._log("you", text)
         await self.send({"type": "transcript", "who": "you", "text": text})
         await self.send({"type": "thinking"})
         # the driver talking always wins over whatever Geo was saying (except safety cues)
@@ -709,6 +908,25 @@ class Session:
                 self.declined_at = time.time()
                 self.say("reroute_no", P1)
             return True
+        if typ == "pick_place":
+            opts = p.get("options") or []
+            idx = ordinal(text)
+            if idx is None:
+                tt = tokens(text)
+                scored = [(len(tt & tokens(f"{o['name']} {o.get('area', '')}")), i) for i, o in enumerate(opts)]
+                best = max(scored, default=(0, None))
+                idx = best[1] if best[0] > 0 else None
+            if idx is None and yn is True:
+                idx = 0
+            if idx is not None and idx < len(opts):
+                self.pending = None
+                await self.start_navigation(place=opts[idx])
+                return True
+            if yn is False:
+                self.pending = None
+                self.say("ok", P1)
+                return True
+            return False
         if typ == "destination":
             if yn is False or quiet:
                 self.pending = None
@@ -799,9 +1017,19 @@ class Session:
             await self.director.interrupt()
             self.pending = None
             self.say("ok", P1, ttl_s=8)
+        elif it.name == "save_place":
+            await self.save_place(it.place or "home")
+        elif it.name == "other_route":
+            if self.others:
+                await self.choose_route(0)
+            else:
+                self.say("no_other_route", P1)
         elif it.name == "destination":
             target = self.saved.get(it.place) if it.place else None
-            if target or it.query:
+            bare = (it.query or "").lower().strip() in ("home", "work", "office", "ghar", "my home", "my office")
+            if it.place and not target and (bare or not it.query):
+                self.say("place_unknown", P1, label=w(it.place, self.lang))
+            elif target or it.query:
                 await self.start_navigation(query=None if target else it.query, place=target)
             else:
                 self.ask(t("no_dest", self.lang), {"type": "destination"})

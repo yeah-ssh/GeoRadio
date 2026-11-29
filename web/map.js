@@ -1,18 +1,21 @@
 // The real map: MapLibre GL + OpenFreeMap vector tiles (free, no key), TomTom live traffic overlay
-// (proxied by our backend), a heading puck that follows you, and the route coloured by traffic.
+// (proxied by our backend), a heading puck that glides between GPS fixes, and the route coloured by
+// traffic. Alternative routes are drawn grey and can be tapped to switch.
 /* global maplibregl */
 
 const STYLE = {
   light: "https://tiles.openfreemap.org/styles/liberty",
   dark: "https://tiles.openfreemap.org/styles/dark",
 };
-const JAM_COLOR = (kmh) => (kmh < 10 ? "#e5383b" : kmh < 22 ? "#f77f00" : "#fcbf49");
+const ROUTE = "#2F6BFF", CASING = "#163C9E";
+const JAM_COLOR = (kmh) => (kmh < 10 ? "#D62828" : kmh < 22 ? "#F07B12" : "#F5C518");
 
 function hav(a, b) {
   const r = Math.PI / 180;
   const h = Math.sin((b[0] - a[0]) * r / 2) ** 2 + Math.cos(a[0] * r) * Math.cos(b[0] * r) * Math.sin((b[1] - a[1]) * r / 2) ** 2;
   return 2 * 6371000 * Math.asin(Math.sqrt(h));
 }
+export const distance = hav;
 
 export function cumulative(pts) {
   const c = [0];
@@ -31,6 +34,17 @@ export function pointAt(pts, cum, m) {
   return pts[pts.length - 1];
 }
 
+// metres along the route of the point nearest to pos (coarse, good enough for the banner countdown)
+export function project(pts, cum, pos) {
+  if (!pos) return 0;
+  let best = 0, bd = Infinity;
+  for (let i = 0; i < pts.length; i++) {
+    const d = (pts[i][0] - pos[0]) ** 2 + (pts[i][1] - pos[1]) ** 2;
+    if (d < bd) { bd = d; best = i; }
+  }
+  return cum[best];
+}
+
 export function bearing(a, b) {
   const r = Math.PI / 180;
   const y = Math.sin((b[1] - a[1]) * r) * Math.cos(b[0] * r);
@@ -47,23 +61,41 @@ function slice(pts, cum, a, b) {
 
 const line = (coords, props = {}) => ({ type: "Feature", properties: props, geometry: { type: "LineString", coordinates: coords } });
 const fc = (features) => ({ type: "FeatureCollection", features });
+const lerp = (a, b, f) => a + (b - a) * f;
+const angLerp = (a, b, f) => a + ((((b - a) % 360) + 540) % 360 - 180) * f;
+const reduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+export function isNight(d = new Date()) {
+  const h = d.getHours();
+  return h >= 19 || h < 6;
+}
 
 export class GeoMap {
-  constructor(el, { onUserPan, trafficTiles }) {
-    this.dark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
+  constructor(el, { onUserPan, onPickRoute, onLongPress, trafficTiles }) {
+    const prefersDark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
+    this.dark = prefersDark || isNight();
     this.map = new maplibregl.Map({
       container: el, style: this.dark ? STYLE.dark : STYLE.light,
       center: [77.5946, 12.9716], zoom: 12, attributionControl: { compact: true }, pitchWithRotate: true,
+      fadeDuration: 0,
     });
     this.follow = true;
     this.navigating = false;
-    this.pos = null;
+    this.pos = null;      // last GPS fix [lat, lng]
+    this.shown = null;    // where the puck is drawn right now (glides towards pos)
     this.heading = 0;
+    this.shownHeading = 0;
     this.trafficOn = trafficTiles;
     this.markers = [];
+    this.onPickRoute = onPickRoute || (() => {});
     this.ready = new Promise((res) => this.map.on("load", res));
-    this.map.on("dragstart", () => { this.follow = false; onUserPan && onUserPan(); });
+    this.loadFailed = false;
+    this.map.on("error", (e) => { if (!this.map.loaded() && /style|tiles/i.test(String(e.error && e.error.message))) this.loadFailed = true; });
+    const userMove = () => { this.follow = false; onUserPan && onUserPan(); };
+    this.map.on("dragstart", userMove);
+    this.map.on("pitchstart", (e) => { if (e.originalEvent) userMove(); });
     this.map.on("load", () => this._layers());
+    this._longPress(onLongPress);
 
     const el2 = document.createElement("div");
     el2.className = "puck";
@@ -71,25 +103,50 @@ export class GeoMap {
     this.puckEl = el2;
     this.puck = new maplibregl.Marker({ element: el2, rotationAlignment: "map", pitchAlignment: "map" });
     this.destMarker = null;
+    this._raf = this._raf.bind(this);
+    this._lastFrame = performance.now();
+    requestAnimationFrame(this._raf);
+  }
+
+  _longPress(cb) {
+    if (!cb) return;
+    let t = null, start = null;
+    const cancel = () => { clearTimeout(t); t = null; };
+    this.map.on("touchstart", (e) => {
+      if (e.originalEvent.touches.length !== 1) return cancel();
+      start = e.point; cancel();
+      t = setTimeout(() => { t = null; cb(e.lngLat); }, 600);
+    });
+    this.map.on("touchmove", (e) => { if (start && Math.hypot(e.point.x - start.x, e.point.y - start.y) > 12) cancel(); });
+    this.map.on("touchend", cancel);
+    this.map.on("contextmenu", (e) => cb(e.lngLat)); // right-click on desktop
   }
 
   _layers() {
     const m = this.map;
     const firstSymbol = (m.getStyle().layers.find((l) => l.type === "symbol") || {}).id;
     m.addSource("traffic", { type: "raster", tiles: ["/api/traffic-tile/{z}/{x}/{y}.png"], tileSize: 256, minzoom: 6, maxzoom: 20 });
-    m.addLayer({ id: "traffic", type: "raster", source: "traffic", paint: { "raster-opacity": 0.85 },
+    m.addLayer({ id: "traffic", type: "raster", source: "traffic", paint: { "raster-opacity": this.dark ? 0.7 : 0.85 },
                  layout: { visibility: this.trafficOn ? "visible" : "none" } }, firstSymbol);
-    m.addSource("alt", { type: "geojson", data: fc([]) });
+    m.addSource("alts", { type: "geojson", data: fc([]) });
     m.addSource("route", { type: "geojson", data: fc([]) });
     m.addSource("jams", { type: "geojson", data: fc([]) });
-    m.addLayer({ id: "alt", type: "line", source: "alt", layout: { "line-cap": "round", "line-join": "round" },
-                 paint: { "line-color": "#7d8597", "line-width": 6, "line-opacity": 0.8, "line-dasharray": [1.2, 1.2] } });
+    const w = (a, b) => ["interpolate", ["linear"], ["zoom"], 10, a, 17, b];
+    m.addLayer({ id: "alts-casing", type: "line", source: "alts", layout: { "line-cap": "round", "line-join": "round" },
+                 paint: { "line-color": this.dark ? "#1b2230" : "#ffffff", "line-width": w(7, 15), "line-opacity": 0.9 } });
+    m.addLayer({ id: "alts", type: "line", source: "alts", layout: { "line-cap": "round", "line-join": "round" },
+                 paint: { "line-color": this.dark ? "#7e8a9e" : "#8d96a8", "line-width": w(4.5, 10) } });
     m.addLayer({ id: "route-casing", type: "line", source: "route", layout: { "line-cap": "round", "line-join": "round" },
-                 paint: { "line-color": "#0b3d91", "line-width": ["interpolate", ["linear"], ["zoom"], 10, 6, 17, 16] } });
+                 paint: { "line-color": CASING, "line-width": w(7, 17) } });
     m.addLayer({ id: "route", type: "line", source: "route", layout: { "line-cap": "round", "line-join": "round" },
-                 paint: { "line-color": "#2f7bff", "line-width": ["interpolate", ["linear"], ["zoom"], 10, 4, 17, 11] } });
+                 paint: { "line-color": ROUTE, "line-width": w(4.5, 12) } });
     m.addLayer({ id: "jams", type: "line", source: "jams", layout: { "line-cap": "round", "line-join": "round" },
-                 paint: { "line-color": ["get", "color"], "line-width": ["interpolate", ["linear"], ["zoom"], 10, 4, 17, 11] } });
+                 paint: { "line-color": ["get", "color"], "line-width": w(4.5, 12) } });
+    // a fat invisible line makes the grey alternatives easy to tap with a thumb
+    m.addLayer({ id: "alts-hit", type: "line", source: "alts", paint: { "line-color": "#000", "line-opacity": 0, "line-width": 28 } });
+    m.on("click", "alts-hit", (e) => { const f = e.features && e.features[0]; if (f) this.onPickRoute(f.properties.idx); });
+    m.on("mouseenter", "alts-hit", () => { m.getCanvas().style.cursor = "pointer"; });
+    m.on("mouseleave", "alts-hit", () => { m.getCanvas().style.cursor = ""; });
   }
 
   setTraffic(on) {
@@ -97,19 +154,19 @@ export class GeoMap {
     this.ready.then(() => this.map.setLayoutProperty("traffic", "visibility", on ? "visible" : "none"));
   }
 
-  async setRoute(main, alt, dest) {
+  async setRoute(main, alts, dest) {
     await this.ready;
     const m = this.map;
     if (!main) {
-      m.getSource("route").setData(fc([])); m.getSource("jams").setData(fc([])); m.getSource("alt").setData(fc([]));
+      ["route", "jams", "alts"].forEach((s) => m.getSource(s).setData(fc([])));
       if (this.destMarker) { this.destMarker.remove(); this.destMarker = null; }
-      this.navigating = false;
+      this.setNavigating(false);
       return;
     }
     const pts = main.points, cum = cumulative(pts);
     m.getSource("route").setData(fc([line(pts.map((p) => [p[1], p[0]]))]));
     m.getSource("jams").setData(fc(main.jams.map(([a, b, kmh]) => line(slice(pts, cum, a, b), { color: JAM_COLOR(kmh) }))));
-    m.getSource("alt").setData(fc(alt ? [line(alt.points.map((p) => [p[1], p[0]]))] : []));
+    m.getSource("alts").setData(fc((alts || []).map((a, idx) => line(a.points.map((p) => [p[1], p[0]]), { idx }))));
     if (dest) {
       if (!this.destMarker) {
         const d = document.createElement("div"); d.className = "dest-pin";
@@ -117,46 +174,83 @@ export class GeoMap {
       }
       this.destMarker.setLngLat([dest.lng, dest.lat]).addTo(m);
     }
-    this.navigating = true;
   }
 
-  overview(main) {
-    if (!main) return;
+  setNavigating(on) {
+    if (this.navigating === on) return;
+    this.navigating = on;
+    if (on) this.follow = true;
+  }
+
+  overview(routes, padding) {
     const b = new maplibregl.LngLatBounds();
-    main.points.forEach((p) => b.extend([p[1], p[0]]));
+    (Array.isArray(routes) ? routes : [routes]).filter(Boolean).forEach((r) => r.points.forEach((p) => b.extend([p[1], p[0]])));
+    if (this.pos) b.extend([this.pos[1], this.pos[0]]);
+    if (b.isEmpty()) return;
     this.follow = false;
-    this.map.fitBounds(b, { padding: { top: 140, bottom: 260, left: 50, right: 50 }, pitch: 0, bearing: 0, duration: 900 });
+    this.map.fitBounds(b, { padding: padding || { top: 150, bottom: 320, left: 40, right: 40 }, pitch: 0, bearing: 0,
+                            duration: reduced ? 0 : 900, maxZoom: 16 });
   }
 
-  setPosition(lat, lng, heading, speedKmh) {
+  // GPS fix: the puck glides there over the next ~second instead of jumping
+  setPosition(lat, lng, heading, speedKmh, accuracy) {
     const first = !this.pos;
     this.pos = [lat, lng];
+    this.accuracy = accuracy;
     if (heading != null && !Number.isNaN(heading) && (speedKmh == null || speedKmh > 3)) this.heading = heading;
-    this.puck.setLngLat([lng, lat]).setRotation(this.heading);
-    if (first) this.puck.addTo(this.map);
-    if (first) this.map.jumpTo({ center: [lng, lat], zoom: 16 });
-    else if (this.follow) this._camera();
+    if (first) {
+      this.shown = [lat, lng];
+      this.shownHeading = this.heading;
+      this.puck.setLngLat([lng, lat]).setRotation(this.heading).addTo(this.map);
+      this.map.jumpTo({ center: [lng, lat], zoom: 16 });
+    }
+    this.puckEl.classList.toggle("weak", (accuracy || 0) > 60);
   }
 
-  _camera() {
-    const nav = this.navigating;
-    this.map.easeTo({
-      center: [this.pos[1], this.pos[0]], bearing: nav ? this.heading : this.map.getBearing(),
-      pitch: nav ? 55 : 0, zoom: nav ? 17 : Math.max(this.map.getZoom(), 15),
-      padding: nav ? { top: 220, bottom: 40, left: 0, right: 0 } : { top: 0, bottom: 0, left: 0, right: 0 },
-      duration: 900, easing: (t) => t,
+  _raf(now) {
+    requestAnimationFrame(this._raf);
+    const dt = Math.min(0.25, (now - this._lastFrame) / 1000);
+    this._lastFrame = now;
+    if (!this.shown || !this.pos) return;
+    // time constant ~0.35 s: smooth but never far behind the real fix
+    const f = reduced ? 1 : 1 - Math.exp(-dt / 0.35);
+    const far = hav(this.shown, this.pos) > 400; // teleport (demo restart, GPS jump)
+    this.shown = far ? this.pos.slice() : [lerp(this.shown[0], this.pos[0], f), lerp(this.shown[1], this.pos[1], f)];
+    this.shownHeading = far ? this.heading : angLerp(this.shownHeading, this.heading, f);
+    this.puck.setLngLat([this.shown[1], this.shown[0]]).setRotation(this.shownHeading);
+    if (this.follow && !this.map.isMoving()) this._camera(f);
+  }
+
+  _camera(f) {
+    const m = this.map, nav = this.navigating;
+    const z = nav ? 17 : Math.max(m.getZoom(), 15), p = nav ? 55 : 0;
+    const pad = m.getPadding();
+    // keep the puck above Geo's sheet: ~70% down the visible map while driving, centred otherwise
+    const H = m.getContainer().clientHeight;
+    const bottom = Math.min(H * 0.6, this.bottomInset ? this.bottomInset() : 0);
+    const wantTop = nav ? Math.round((H - bottom) * 0.4) : 0;
+    m.jumpTo({
+      center: [this.shown[1], this.shown[0]],
+      bearing: nav ? angLerp(m.getBearing(), this.shownHeading, f) : m.getBearing(),
+      zoom: lerp(m.getZoom(), z, f * 0.5), pitch: lerp(m.getPitch(), p, f * 0.5),
+      padding: { top: lerp(pad.top || 0, wantTop, f * 0.5), bottom: lerp(pad.bottom || 0, bottom, f * 0.5), left: 0, right: 0 },
     });
   }
 
   recenter() {
     this.follow = true;
-    if (this.pos) this._camera();
+  }
+
+  flyTo(lat, lng) {
+    this.follow = false;
+    this.map.flyTo({ center: [lng, lat], zoom: 16, duration: reduced ? 0 : 800 });
   }
 
   addPoi(p) {
     const el = document.createElement("div");
-    el.className = `poi poi-${p.category === "company" ? "company" : "food"}`;
-    el.innerHTML = `<span class="poi-ico">${p.category === "company" ? "🏢" : p.category === "fuel" ? "⛽" : p.category === "atm" ? "🏧" : "🍽"}</span><span class="poi-name"></span>`;
+    const kind = p.category === "company" ? "company" : p.category === "fuel" ? "fuel" : "food";
+    el.className = `poi poi-${kind}`;
+    el.innerHTML = `<span class="poi-dot"></span><span class="poi-name"></span>`;
     el.querySelector(".poi-name").textContent = p.name;
     const mk = new maplibregl.Marker({ element: el, anchor: "bottom" }).setLngLat([p.lng, p.lat]).addTo(this.map);
     this.markers.push(mk);

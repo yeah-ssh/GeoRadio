@@ -78,12 +78,13 @@ class Companies:
         cands = [o for o in self.offices if haversine(p, (o["lat"], o["lng"])) <= radius]
         if len([c for c in cands if not c["chain"]]) < 3:
             cands += await self._tomtom(p, radius)
-        out, seen = [], set()
+        out, seen = [], {core_name(n).lower() for n in exclude}  # one company, many map entries
         heading = route.bearing_at(pos_m) if route else None
         for c in cands:
-            if c["name"] in exclude or c["name"] in seen:
+            key = core_name(c["name"]).lower()
+            if key in seen:
                 continue
-            seen.add(c["name"])
+            seen.add(key)
             d = haversine(p, (c["lat"], c["lng"]))
             item = {"name": spoken_name(c["name"]), "lat": c["lat"], "lng": c["lng"], "kind": c.get("kind"),
                     "distance_m": round(d), "well_known": bool(c.get("wikidata")), "ahead_m": None, "side": None}

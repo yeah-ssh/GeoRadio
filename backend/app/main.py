@@ -4,8 +4,10 @@ Run:  cd backend && .venv/bin/uvicorn app.main:app --reload --port 8000
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
+import time
 from contextlib import asynccontextmanager
 
 from collections import OrderedDict
@@ -48,7 +50,6 @@ async def traffic_tile(z: int, x: int, y: int):
     """TomTom live traffic-flow tiles, proxied so the API key never reaches the browser."""
     if not config.TOMTOM_API_KEY or not (0 <= z <= 22):
         raise HTTPException(404)
-    import time
     key = (z, x, y)
     hit = _tiles.get(key)
     if hit and time.time() - hit[0] < 120:
@@ -69,6 +70,23 @@ async def search(q: str, lat: float | None = None, lng: float | None = None):
     return {"results": await find_destination(svc.client, svc.geocoder, q, near, limit=5)}
 
 
+@app.get("/api/reverse")
+async def reverse(lat: float, lng: float):
+    loc = await svc.geocoder.reverse((lat, lng))
+    return {"name": loc.get("road") or loc.get("locality") or "Pinned place", "area": loc.get("locality") or ""}
+
+
+SESSIONS: dict[str, Session] = {}
+RESUME_S = 180  # a dropped phone can reconnect within 3 minutes and keep its route + conversation
+
+
+async def _reap(user: str, session: Session) -> None:
+    await asyncio.sleep(RESUME_S + 1)
+    if session.detached and time.time() - session.detached_at >= RESUME_S and SESSIONS.get(user) is session:
+        SESSIONS.pop(user, None)
+        await session.close()
+
+
 @app.websocket("/ws")
 async def ws(websocket: WebSocket):
     await websocket.accept()
@@ -76,7 +94,8 @@ async def ws(websocket: WebSocket):
     async def send(msg: dict):
         await websocket.send_text(json.dumps(msg, ensure_ascii=False))
 
-    session = Session(svc, send)
+    session: Session | None = None
+    user = ""
     try:
         while True:
             raw = await websocket.receive_text()
@@ -84,6 +103,23 @@ async def ws(websocket: WebSocket):
                 msg = json.loads(raw)
             except json.JSONDecodeError:
                 continue
+            if msg.get("type") == "ping":
+                await send({"type": "pong", "t": msg.get("t")})
+                continue
+            if session is None:
+                user = str(msg.get("user_id") or "")[:64] if msg.get("type") == "hello" else ""
+                old = SESSIONS.get(user) if user else None
+                if old is not None:
+                    old.attach(send)
+                    session = old
+                    log.info("session resumed for %s", user[:8])
+                else:
+                    session = Session(svc, send)
+                    if user:
+                        prev = SESSIONS.pop(user, None)
+                        if prev:
+                            await prev.close()
+                        SESSIONS[user] = session
             try:
                 await session.handle(msg)
             except Exception:
@@ -91,7 +127,12 @@ async def ws(websocket: WebSocket):
     except (WebSocketDisconnect, RuntimeError):
         pass
     finally:
-        await session.close()
+        if session is not None:
+            session.detach(send)
+            if user and SESSIONS.get(user) is session:
+                asyncio.create_task(_reap(user, session))
+            else:
+                await session.close()
 
 
 @app.get("/")

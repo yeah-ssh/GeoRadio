@@ -18,3 +18,5 @@ recordings/
 
 backend/.venv/
 data/georadio.db
+
+tests/ui/out/

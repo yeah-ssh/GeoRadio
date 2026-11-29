@@ -30,11 +30,17 @@ INTENTS: list[tuple[str, list[str]]] = [
     ("skip", ["skip", "next", "agla", "agla wala", "अगला", "स्किप", "ಮುಂದಿನ", "ಸ್ಕಿಪ್", "அடுத்து", "அடுத்தது", "ஸ்கிப்"]),
     ("weather", ["weather", "rain", "raining", "baarish", "barish", "mausam", "बारिश", "मौसम", "ಮಳೆ", "ಹವಾಮಾನ",
                  "மழை", "வானிலை"]),
+    ("save_place", ["set this as", "save this as", "save this place", "mark this as", "this is my home",
+                    "this is my office", "yeh ghar hai", "ye ghar hai", "yahi ghar hai", "yeh office hai",
+                    "ये घर है", "यह घर है", "ಇದು ಮನೆ", "ಇದು ನನ್ನ ಮನೆ", "இது வீடு", "இது என் வீடு"]),
+    ("other_route", ["other route", "another route", "alternate route", "alternative route", "different route",
+                     "the other way", "dusra rasta", "doosra rasta", "doosra raasta", "dusra raasta",
+                     "दूसरा रास्ता", "ಬೇರೆ ದಾರಿ", "வேற வழி"]),
     ("eta", ["how long", "how far", "eta", "reach", "kitna time", "kitni der", "kitna samay", "kab tak",
              "kab pahunch", "pahunchne", "pahuchne", "कितना समय", "कितना टाइम", "कितनी देर", "कब तक",
              "पहुँच", "पहुंच", "ಎಷ್ಟು ಹೊತ್ತು", "ಎಷ್ಟು ಸಮಯ", "ಎಷ್ಟು ಟೈಮ್", "ತಲುಪ", "எவ்வளவு நேரம்",
              "எப்போ போய்", "போய் சேர", "எவ்வளவு டைம்"]),
-    ("destination", ["take me to", "go to", "navigate to", "navigate", "le chalo", "jaana hai", "jana hai",
+    ("destination", ["take me to", "take me", "drive me", "head to", "go home", "go to", "navigate to", "navigate", "le chalo", "jaana hai", "jana hai",
                      "ले चलो", "जाना है", "ಕರ್ಕೊಂಡು ಹೋಗು", "ಹೋಗಬೇಕು", "ಹೋಗೋಣ", "கூட்டிட்டு போ",
                      "போகணும்", "போலாம்"]),
     ("where", ["where am i", "kahan hoon", "kahan hu", "kaha hu", "kahan hain", "कहाँ हूँ", "कहां हूं",
@@ -118,7 +124,7 @@ def yes_no(text: str) -> Optional[bool]:
 
 
 DEST_STRIP = re.compile(r"\b(hey geo|hey jio|geo|please|take me to|go to|navigate to|navigate|directions to|le chalo|"
-                        r"jaana hai|jana hai|chalo|mujhe|i want to|let's go to|lets go to|drive to)\b", re.I)
+                        r"jaana hai|jana hai|chalo|mujhe|i want to|let's go to|lets go to|drive to|take me|drive me|head to|go)\b", re.I)
 
 # What the rider picks when Geo asks "companies, food or news?"
 CHOICES: list[tuple[str, list[str]]] = [
@@ -169,7 +175,7 @@ def classify(text: str) -> Optional[Intent]:
                     continue
             return Intent(name, topic=topic)
         if name == "destination":
-            q = re.sub(r"\s+", " ", DEST_STRIP.sub(" ", text)).strip(" .,?!")
+            q = re.sub(r"^(to|towards|till)\s+", "", re.sub(r"\s+", " ", DEST_STRIP.sub(" ", text)).strip(" .,?!"), flags=re.I)
             return Intent("destination", place=place, query=q or None)
         if name == "eta":
             return Intent("eta", place=place)
@@ -178,4 +184,20 @@ def classify(text: str) -> Optional[Intent]:
         return Intent(name, topic=topic, place=place)
     if topic and topic not in ("local",) and len(t.split()) <= 4:  # "play tech" / "cricket please"
         return Intent("news", topic=topic)
+    return None
+
+
+ORDINALS = [
+    ["first", "1st", "pehla", "pehli", "pehle", "पहला", "पहली", "ಮೊದಲ", "ಮೊದಲನೇ", "முதல்", "முதலாவது"],
+    ["second", "2nd", "doosra", "dusra", "doosri", "dusri", "दूसरा", "दूसरी", "ಎರಡನೇ", "இரண்டாவது", "ரெண்டாவது"],
+    ["third", "3rd", "teesra", "tisra", "तीसरा", "ಮೂರನೇ", "மூன்றாவது"],
+]
+
+
+def ordinal(text: str) -> Optional[int]:
+    """'the second one' -> 1"""
+    t = _norm(text)
+    for i in (2, 1, 0):  # "the second one" must not match "one"
+        if has_any(t, ORDINALS[i]):
+            return i
     return None
