@@ -87,6 +87,8 @@ export class GeoMap {
     this.shownHeading = 0;
     this.trafficOn = trafficTiles;
     this.markers = [];
+    this.rwMarkers = new Map();   // Road Watch: cameras + hazard reports, by id
+    this.tripMarkers = [];
     this.onPickRoute = onPickRoute || (() => {});
     this.ready = new Promise((res) => this.map.on("load", res));
     this.loadFailed = false;
@@ -131,6 +133,7 @@ export class GeoMap {
     m.addSource("alts", { type: "geojson", data: fc([]) });
     m.addSource("route", { type: "geojson", data: fc([]) });
     m.addSource("jams", { type: "geojson", data: fc([]) });
+    m.addSource("trip", { type: "geojson", data: fc([]) });
     const w = (a, b) => ["interpolate", ["linear"], ["zoom"], 10, a, 17, b];
     m.addLayer({ id: "alts-casing", type: "line", source: "alts", layout: { "line-cap": "round", "line-join": "round" },
                  paint: { "line-color": this.dark ? "#1b2230" : "#ffffff", "line-width": w(7, 15), "line-opacity": 0.9 } });
@@ -147,6 +150,66 @@ export class GeoMap {
     m.on("click", "alts-hit", (e) => { const f = e.features && e.features[0]; if (f) this.onPickRoute(f.properties.idx); });
     m.on("mouseenter", "alts-hit", () => { m.getCanvas().style.cursor = "pointer"; });
     m.on("mouseleave", "alts-hit", () => { m.getCanvas().style.cursor = ""; });
+  }
+
+  // a past trip from the journal: grey where it flowed, red where we were stuck
+  async showTrip(path, pins = [], padding = null) {
+    await this.ready;
+    const m = this.map;
+    if (!m.getLayer("trip")) {
+      m.addLayer({ id: "trip", type: "line", source: "trip", layout: { "line-cap": "round", "line-join": "round" },
+                   paint: { "line-color": ["get", "color"], "line-width": 6, "line-opacity": 0.9 } });
+    }
+    this.clearTrip();
+    const feats = [];
+    for (let i = 1; i < path.length; i++) {
+      const a = path[i - 1], b = path[i];
+      feats.push(line([[a[1], a[0]], [b[1], b[0]]], { color: b[3] ? "#D62828" : ROUTE }));
+    }
+    m.getSource("trip").setData(fc(feats));
+    pins.forEach((p) => {
+      const el = document.createElement("div");
+      el.className = `poi poi-${p.kind || "food"}`;
+      el.innerHTML = `<span class="poi-dot"></span><span class="poi-name"></span>`;
+      el.querySelector(".poi-name").textContent = p.name;
+      this.tripMarkers.push(new maplibregl.Marker({ element: el, anchor: "bottom" }).setLngLat([p.lng, p.lat]).addTo(m));
+    });
+    if (path.length > 1) {
+      const bb = new maplibregl.LngLatBounds();
+      path.forEach((p) => bb.extend([p[1], p[0]]));
+      this.follow = false;
+      const H = m.getContainer().clientHeight, W = m.getContainer().clientWidth;
+      const pad = { ...(padding || { top: 120, bottom: Math.round(H * 0.55), left: 40, right: 70 }) };
+      // never ask for more padding than the map has (MapLibre would silently not move at all)
+      const room = H - pad.top - pad.bottom;
+      if (room < 160) { const cut = (160 - room) / 2; pad.top = Math.max(10, pad.top - cut); pad.bottom = Math.max(10, pad.bottom - cut); }
+      if (H - pad.top - pad.bottom < 100) { pad.top = Math.round(H * 0.25); pad.bottom = Math.round(H * 0.25); }
+      if (W - pad.left - pad.right < 100) { pad.left = 20; pad.right = 20; }
+      m.setPadding({ top: 0, bottom: 0, left: 0, right: 0 });  // the follow camera's padding would add on top
+      m.fitBounds(bb, { padding: pad,
+                        pitch: 0, bearing: 0, duration: reduced ? 0 : 700, maxZoom: 15 });
+    }
+  }
+
+  clearTrip() {
+    if (this.map.getSource("trip")) this.map.getSource("trip").setData(fc([]));
+    this.tripMarkers.forEach((x) => x.remove()); this.tripMarkers = [];
+  }
+
+  // speed cameras and hazards other drivers reported (only what's near us)
+  setRoadwatch(cameras = [], hazards = []) {
+    const want = new Map();
+    cameras.forEach((c) => want.set("c" + c.id, { ...c, kind: c.kind === "red_light" ? "redlight" : "camera" }));
+    hazards.forEach((h) => want.set("h" + h.id, { ...h, hazard: true }));
+    for (const [id, mk] of this.rwMarkers) if (!want.has(id)) { mk.remove(); this.rwMarkers.delete(id); }
+    for (const [id, x] of want) {
+      if (this.rwMarkers.has(id)) continue;
+      const el = document.createElement("div");
+      el.className = x.hazard ? `rw rw-hazard rw-${x.kind}` : `rw rw-${x.kind}`;
+      el.title = x.hazard ? `Reported: ${x.kind}` : x.limit ? `Speed camera, limit ${x.limit}` : "Camera";
+      el.textContent = x.hazard ? "!" : x.limit ? String(x.limit) : "";
+      this.rwMarkers.set(id, new maplibregl.Marker({ element: el }).setLngLat([x.lng, x.lat]).addTo(this.map));
+    }
   }
 
   setTraffic(on) {
@@ -188,6 +251,7 @@ export class GeoMap {
     if (this.pos) b.extend([this.pos[1], this.pos[0]]);
     if (b.isEmpty()) return;
     this.follow = false;
+    this.map.setPadding({ top: 0, bottom: 0, left: 0, right: 0 });
     this.map.fitBounds(b, { padding: padding || { top: 150, bottom: 320, left: 40, right: 40 }, pitch: 0, bearing: 0,
                             duration: reduced ? 0 : 900, maxZoom: 16 });
   }

@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Mukta:wght@400;500;600;700;800&family=Noto+Sans+Kannada:wght@500;700&family=Noto+Sans+Tamil:wght@500;700&display=swap" />
   <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5.6.0/dist/maplibre-gl.css" />
-  <link rel="stylesheet" href="style.css?v=4" />
+  <link rel="stylesheet" href="style.css?v=5" />
   <script src="https://unpkg.com/maplibre-gl@5.6.0/dist/maplibre-gl.js"></script>
 </head>
 <body data-geo="idle" data-mode="drive" data-nav="off">
@@ -35,6 +35,10 @@
     </div>
     <div id="bThen" class="b-then" hidden></div>
     <div id="gpsChip" class="gps-chip" hidden></div>
+    <div id="speedChip" class="speed-chip" hidden aria-live="off">
+      <div class="sp-now"><b id="spNow">-</b><span>km/h</span></div>
+      <div id="spLimit" class="sp-limit" hidden aria-label="Speed limit"></div>
+    </div>
   </header>
 
   <!-- right rail -->
@@ -43,6 +47,7 @@
       <button id="tabDrive" role="tab" aria-selected="true">Drive</button>
       <button id="tabDemo" role="tab" aria-selected="false">Demo</button>
     </div>
+    <button id="btnTrips" class="fab" aria-label="Your trips"><i data-i="history"></i></button>
     <button id="btnTraffic" class="fab on" aria-pressed="true" aria-label="Live traffic layer"><i data-i="traffic-cone"></i></button>
     <button id="btnOverview" class="fab" aria-label="Show whole route" hidden><i data-i="route"></i></button>
     <button id="btnCenter" class="fab" aria-label="Back to my location" hidden><i data-i="locate-fixed"></i></button>
@@ -76,6 +81,19 @@
       <button id="pcClose" class="icon-btn" aria-label="Close"><i data-i="x"></i></button>
     </div>
     <div id="pcActions" class="pc-actions"></div>
+  </section>
+
+  <!-- Trips: past drives, recaps, what Geo suggested -->
+  <section id="trips" class="card trips" hidden aria-label="Your trips">
+    <div class="pv-head">
+      <button id="trBack" class="icon-btn" aria-label="Back to all trips" hidden><i data-i="arrow-left"></i></button>
+      <div class="tr-head">
+        <h2 id="trTitle">Your trips</h2>
+        <p id="trSub" class="muted"></p>
+      </div>
+      <button id="trClose" class="icon-btn" aria-label="Close trips"><i data-i="x"></i></button>
+    </div>
+    <div id="trBody" class="tr-body"></div>
   </section>
 
   <!-- Geo -->
@@ -153,7 +171,9 @@
           <ul class="sign-lines">
             <li><i data-i="mic" data-s="20"></i><span>Say “Hey Geo, take me to Manyata Tech Park”</span></li>
             <li><i data-i="car-front" data-s="20"></i><span>Live traffic heads-ups. It asks before rerouting.</span></li>
-            <li><i data-i="building-2" data-s="20"></i><span>Stuck in a jam? Hear about companies around you, food or local news.</span></li>
+            <li><i data-i="circle-help" data-s="20"></i><span>The moment the road turns red, Geo starts a quiz, a story of the junction or the news, and pauses when it clears.</span></li>
+            <li><i data-i="flag" data-s="20"></i><span>Speed cameras and limits. Say “pothole” and the next driver hears about it.</span></li>
+            <li><i data-i="history" data-s="20"></i><span>Every drive is saved: the jam, what Geo suggested, your notes. Say “note: call the bank”.</span></li>
           </ul>
           <button id="btnStart" class="btn-primary">Start driving</button>
           <button id="btnDemo" class="btn-ghost">Watch the demo ride</button>
@@ -174,6 +194,6 @@
     </div>
   </div>
 
-  <script type="module" src="app.js?v=4"></script>
+  <script type="module" src="app.js?v=5"></script>
 </body>
 </html>
