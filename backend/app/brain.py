@@ -33,6 +33,8 @@ How you talk:
 - If they want to go somewhere, call start_navigation. If several places match, ask which one (name 2).
 Right now: time={now}; locality={locality}; road={road}; speed={speed} km/h; destination={dest};
 in traffic jam={stuck}; driver likes={likes}.
+While stuck in traffic you can offer a quick quiz, the story of where they are, or companies/food/news (start_activity).
+You remember past drives: use trip_history for "what did you suggest / tell me / how long did it take".
 Geo said recently: {recent}"""
 
 
@@ -62,6 +64,16 @@ TOOLS = [
           {"topic": {"type": "string", "description": "e.g. 'Infosys', 'Bengaluru metro', 'cricket'; empty = local"}}),
     _tool("weather_on_route", "Current weather and rain chance at the destination (or here)."),
     _tool("where_am_i", "Current road and locality."),
+    _tool("start_activity", "Start something to do while stuck in traffic.",
+          {"kind": {"type": "string", "enum": ["quiz", "story", "phrase", "companies", "food", "news"]}}, ["kind"]),
+    _tool("trip_history", "Search the driver's past drives: what Geo suggested or said, places, how long trips took.",
+          {"query": {"type": "string", "description": "words to look for, e.g. 'cafe', 'Thoughtworks'; empty = recent"},
+           "days": {"type": "number", "description": "how far back, default 14"}}),
+    _tool("take_note", "Save a short note or reminder for the driver; it is read back when they arrive.",
+          {"text": {"type": "string"}}, ["text"]),
+    _tool("report_hazard", "The driver reports a road hazard at their current spot (safety only).",
+          {"kind": {"type": "string", "enum": ["pothole", "waterlogging", "accident", "breakdown", "roadwork", "debris"]}},
+          ["kind"]),
     _tool("remember_preference", "Remember what the driver likes or dislikes hearing about.",
           {"topic": {"type": "string", "description": "e.g. companies, food, news, cricket, tech"},
            "like": {"type": "boolean"}}, ["topic", "like"]),
@@ -95,7 +107,8 @@ class Brain:
             city=s.locality.get("city") or "Bengaluru", lang_name=LANG_NAME[s.lang], lang_code=BCP47[s.lang],
             now=datetime.now().strftime("%a %H:%M"), locality=s.locality.get("locality") or "unknown",
             road=(s.route.street_at(s.pos_m) if s.route else None) or s.locality.get("road") or "unknown",
-            speed=round(s.speed_kmh), dest=(s.dest or {}).get("name", "not set"), stuck=s.jam is not None,
+            speed=round(s.speed_kmh), dest=(s.dest or {}).get("name", "not set"),
+            stuck=(f"yes, about {s.jam_tracker.minutes()} more minutes" if s.jam_tracker.stuck else "no"),
             likes=", ".join(likes) or "unknown", recent=" | ".join(recent) or "nothing yet")
 
     async def _run_tool(self, name: str, args: dict) -> dict:
@@ -137,6 +150,23 @@ class Brain:
             return await s.weather_data()
         if name == "where_am_i":
             return await s.where_data()
+        if name == "start_activity":
+            await s.offer(args.get("kind", "quiz"))
+            return {"ok": True, "note": "Geo is starting it right now; reply with a few words at most"}
+        if name == "trip_history":
+            q = (args.get("query") or "").strip()
+            days = float(args.get("days") or 14)
+            recs = s.svc.journal.recommendations(s.user, days, q)
+            trips = [{k: tr.get(k) for k in ("dest_name", "minutes", "jam_minutes", "worst_jam")} | {"when": tr.get("when")}
+                     for tr in s.trip_summaries(5)]
+            return {"suggestions": recs[:6], "mentions": s.svc.journal.search(s.user, q, days)[:6] if q else [],
+                    "recent_trips": trips}
+        if name == "take_note":
+            s.add_note(args.get("text", ""))
+            return {"ok": True}
+        if name == "report_hazard":
+            r = s.report_hazard(args.get("kind", "debris"), speak=False)
+            return {"ok": bool(r)}
         if name == "remember_preference":
             s.svc.prefs.bump(s.user, args.get("topic", ""), 2 if args.get("like") else -2, "explicit")
             return {"ok": True}
@@ -218,3 +248,66 @@ class Brain:
             "Summarise these headlines as a short spoken news brief, max 45 words, mentioning each source by "
             "name. No greeting, no sign-off, no question.",
             f"Topic: {topic}. Area: {locality or 'the city'}.\nHeadlines:\n{listing}", max_tokens=250)
+
+    # ------------------------------------------------------------ jam sessions + trip recap
+    async def quiz_question(self) -> Optional[dict]:
+        """One multiple-choice question about what's around the driver, strictly from Wikipedia facts."""
+        s = self.s
+        if not s.pos:
+            return None
+        found = await s.svc.wiki.local(s.pos, s.city_names(), skip={q[5:] for q in s.said.get("quiz", set())
+                                                                         if str(q).startswith("wiki:")})
+        if not found:
+            return None
+        summ = found[0]
+        msgs = [{"role": "system", "content":
+                 "You write ONE multiple-choice quiz question for a driver, spoken aloud, in "
+                 f"{LANG_NAME[s.lang]}. Use ONLY the facts given. Exactly 3 short options, one correct. Reply with JSON "
+                 'only: {"q": "...", "o": ["...", "...", "..."], "answer": 0, "fact": "one short follow-up fact"}'},
+                {"role": "user", "content": f"{summ['title']}: {summ['extract'][:900]}"}]
+        msg = await s.svc.sarvam.chat(msgs, max_tokens=300)
+        raw = _clean((msg or {}).get("content") or "")
+        m = re.search(r"\{.*\}", raw, re.S)
+        if not m:
+            return None
+        try:
+            j = json.loads(m.group(0))
+            opts = [str(o).strip() for o in j["o"]][:3]
+            ans = int(j["answer"])
+            if len(opts) != 3 or not 0 <= ans < 3 or not str(j["q"]).strip():
+                return None
+            return {"id": "wiki:" + summ["title"], "q": str(j["q"]).strip(), "o": opts, "answer": ans,
+                    "fact": str(j.get("fact") or "").strip(), "keys": [[], [], []]}
+        except (ValueError, KeyError, TypeError):
+            return None
+
+    async def story(self, summ: dict, distance_m: float) -> Optional[str]:
+        where = "right around here" if distance_m < 300 else f"about {round(distance_m / 100) * 100} metres away"
+        facts = f"Place: {summ['title']} ({summ.get('description') or ''}), {where}.\n{summ['extract'][:1500]}"
+        return await self._write(
+            "Tell the driver the story of this nearby place like a friend would, in 3 to 5 short spoken sentences "
+            "(max 90 words). Start with where it is relative to them. No question at the end.", facts, max_tokens=350)
+
+    async def recap(self, card: dict) -> Optional[str]:
+        """Two spoken sentences summing up the drive, from the trip card only."""
+        facts = [f"The drive took {card['minutes']} minutes" + (f", {card['km']} km." if card.get("km") else ".")]
+        if card.get("jam_minutes"):
+            facts.append(f"You were stuck in traffic for {card['jam_minutes']} minutes"
+                         + (f", mostly at {card['worst_jam']}." if card.get("worst_jam") else "."))
+        if card.get("usual_minutes"):
+            d = card["minutes"] - card["usual_minutes"]
+            facts.append(f"Your usual for this trip is {card['usual_minutes']} minutes, so this was "
+                         + (f"{d} minutes slower." if d >= 3 else f"{-d} minutes faster." if d <= -3 else "about usual."))
+        if card.get("heard"):
+            facts.append("Geo (I) told you about: " + ", ".join(card["heard"]) + ".")
+        if card.get("suggested"):
+            facts.append("Geo (I) suggested: " + ", ".join(x["name"] for x in card["suggested"]) + ".")
+        if card.get("quiz"):
+            facts.append(f"You (the driver) scored {card['quiz']['score']} out of {card['quiz']['total']} in my quiz.")
+        if card.get("reports"):
+            facts.append(f"You reported {card['reports']} road hazard(s) for other drivers.")
+        return await self._write(
+            "You are Geo, speaking to the driver who just arrived. Sum up the drive in at most 2 short spoken "
+            "sentences (max 40 words), addressing the driver as 'you'. Mention the time, the jam, the comparison "
+            "with their usual if given, and one highlight. Use ONLY these facts; never suggest or invent anything (no weather, scenery or feelings). "
+            "No greeting, no question.", "\n".join(facts), max_tokens=200)

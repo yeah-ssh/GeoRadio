@@ -52,7 +52,13 @@ async def main():
         else:
             print("SKIP Sarvam (no SARVAM_API_KEY) -> browser speech + rule brain will be used")
         if config.TOMTOM_API_KEY:
-            await check("TomTom route + traffic", TomTomProvider(c).routes(SB, HSR))
+            routes = await check("TomTom route + traffic + speed limits", TomTomProvider(c).routes(SB, HSR))
+            if routes:
+                lims = routes[0].limits
+                print(("OK  " if lims else "WARN") + f" TomTom speed-limit sections        {len(lims)}"
+                      + (f" (e.g. {lims[0][2]} km/h)" if lims else " (none on this route)"))
+            from app.flow import Flow
+            await check("TomTom traffic flow (Jam Sense)", Flow(c).at(SB))
         else:
             print("SKIP TomTom (no TOMTOM_API_KEY) -> live mode has no traffic; demo mode unaffected")
         if config.TOMTOM_API_KEY:

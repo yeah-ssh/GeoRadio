@@ -10,6 +10,23 @@ what you'd like to hear about:
 
 Then it follows up on your answer. It talks with you, not at you, in English, Hindi, Kannada and Tamil.
 
+What makes it more than a voice assistant on a map:
+
+- **Jam Sense.** The moment the road under you turns red, with or without a destination, Geo starts
+  the conversation within about 12 seconds. It knows the jam from three signals: the route's traffic,
+  TomTom's live flow at your exact spot, and your own crawl. It says how long the jam will last and how
+  that compares with your usual, then offers what fits: a quick quiz about where you are, the story of
+  the junction, a Kannada phrase, companies around you, food or news. When the road opens up it pauses
+  ("we'll pick the quiz up at question 3, eyes ahead") and offers to resume in the next jam.
+- **Trip Journal.** Every drive is saved: the path with the jam in red, what you talked about, what Geo
+  suggested, your voice notes. On arrival Geo gives a two-line recap. Later you can ask "where was
+  that cafe you suggested yesterday?", open **Your trips**, navigate to a suggestion, or share a commute
+  card. "Forget my trips" deletes all of it.
+- **Road Watch (safety only).** Speed limits on your route (TomTom, plus an OpenStreetMap snapshot for
+  free driving), speed and red-light cameras, and hazards you report by voice ("pothole", "paani bhara
+  hai"). The next driver hears "someone reported waterlogging 300 metres ahead", and after passing it
+  Geo asks "was it still there?", so reports clean themselves up. No police-checkpoint reports.
+
 > Repo name is GeoRadio for history; the product is **Geo**. There is no music. "Radio" means a
 > voice that's with you for the whole drive.
 
@@ -40,7 +57,7 @@ word works on your phone. Mount the phone and keep Geo on screen.
 | Tab | What it is |
 |---|---|
 | **Drive** | Real map, your real GPS, real destinations, TomTom live traffic. This is the product. |
-| **Demo** | The same app on a simulated GPS: BTM Layout → Silk Board (rush-hour jam) → HSR Layout, with speed controls. Use it for pitching. |
+| **Demo** | The same app on a simulated GPS: BTM Layout → Silk Board (rush-hour jam) → HSR Layout, with speed controls. In about 5 minutes at 6× it shows everything: a speed camera, the jam opener and quiz, the pause when the road clears, a waterlogging report with "still there?", the arrival recap against four earlier commutes, and the Trips screen. Use it for pitching. |
 
 ## What you can say
 
@@ -57,6 +74,14 @@ word works on your phone. Mount the phone and keep Geo on screen.
 | "Take me to Phoenix" | Several far-apart matches? "I found Phoenix Marketcity in Whitefield and Phoenix Mall of Asia in Hebbal. Which one?" Say "the second one". |
 | "Take the other route" | Switches to the alternative. Or tap a grey route on the map or in the route preview. |
 | "Set this as home" / "take me home" | Saves where you are (or the place you just reached) as home or work. Long-pressing the map does the same. |
+| *(the road turns red)* | "Silk Board's red for about 12 minutes, 5 worse than your usual. Want a quick quiz, the story of this junction, or companies around here?" |
+| "Quiz me" / "the first one" / "no idea" | Three questions about where you are, answered by voice or by tapping. Geo keeps score. |
+| "Tell me a story" | 60 to 90 seconds on the nearest landmark, from Wikipedia. |
+| "Note: call the bank tomorrow" / "remind me to buy milk" | Saved to the trip and read back when you arrive. |
+| "Pothole" / "accident ahead" / "gaddha" | A hazard report at your exact spot, no taps. |
+| "I have a meeting at 7" / "tell them I'm running late" | Geo watches your ETA and drafts the message; you send it with one tap once you've stopped. |
+| "Where was that cafe you suggested?" / "take me to the place you suggested" | Recalls it from your past trips and offers to navigate. |
+| "Forget my trips" | Deletes your trip history after a yes. |
 
 Every proactive line ends in a question, the mic opens automatically for the answer (no wake
 word needed), and your answers tune what Geo offers first next time.
@@ -66,7 +91,9 @@ word needed), and your answers tune what Geo offers first next time.
 - **Signboard** (top): the next turn in highway-sign green, a "Then…" strip for back-to-back turns, and a distance that counts down between GPS updates.
 - **Route preview**: a new trip shows the fastest route and the alternatives with minutes and traffic. Tap one, or let it start by itself after a few seconds.
 - **Geo's sheet** (bottom): drag it between three heights. Collapsed, it shows Geo's voice ribbon (it moves with Geo's voice and yours), the live caption and reply chips. Halfway up, it adds the trip strip and quick actions (home, work, petrol, food, companies). Fully open, it shows the whole conversation and the settings: language, how often Geo chats, voice on/off, "Hey Geo" on/off, and the traffic layer.
-- **Arrival card**: "You've arrived", with buttons to save the place as home or work.
+- **Speed chip** (top): your speed and the limit as a road sign; it turns red when you're more than 10% over. Cameras and reported hazards show on the map.
+- **Arrival card**: "You've arrived", the trip in one line (minutes, time stuck, versus usual, quiz score), "See trip", and buttons to save the place as home or work.
+- **Your trips** (clock button on the right): past drives with a red jam bar; a trip shows its path, what Geo suggested (with Navigate), your notes, the conversation and a shareable commute card.
 - **Night**: after 7 pm the map and the UI switch to dark.
 
 ## Built not to break mid-drive

@@ -10,6 +10,7 @@ import { WakeListener } from "./voice.js";
 import { Net } from "./net.js";
 import { Ribbon } from "./ribbon.js";
 import { icon, hydrateIcons } from "./icons.js";
+import { Trips } from "./trips.js";
 
 hydrateIcons();
 if (isNight()) document.body.classList.add("night"); // the map goes dark after sunset: so does Geo
@@ -25,7 +26,8 @@ const S = {
   route: null, cum: null, alts: [], dest: null, nav: null, navOn: false,
   speaking: false, capturing: false, geo: "idle", saved: {}, recent: [], hist: [],
   watchId: null, wakeLock: null, wakeTest: null, hiddenWhileNav: false, wasOffline: false,
-  sim: { on: false, paused: false, x: 6, m: 0, timer: null },
+  sim: { on: false, paused: false, x: 6, jamX: 4, m: 0, timer: null },
+  limit: null, lastTrip: null,
 };
 let user = store.get("user", null);
 if (!user) { user = crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2); store.set("user", user); }
@@ -36,6 +38,12 @@ const map = new GeoMap($("map"), {
   onUserPan: () => { $("btnCenter").hidden = false; },
   onPickRoute: (idx) => chooseRoute(idx),
   onLongPress: (ll) => droppedPin(ll.lat, ll.lng),
+});
+const trips = new Trips({
+  user, map, mode: () => S.mode,
+  onNavigate: (place) => net.send({ type: "navigate", place }),
+  onOpen: () => { closePlace(); $("preview").hidden = true; setSnap("peek"); },
+  onClose: () => { if (S.navOn || S.pos) map.recenter(); },
 });
 map.bottomInset = () => (window.innerWidth >= 760 ? 0 : parseFloat(document.documentElement.style.getPropertyValue("--sheet-vis")) || 0);
 const speaker = new Speaker();
@@ -271,8 +279,19 @@ const CHIP_SETS = {
   "followup:companies": [["Tell me more", "tell me more"], ["Another company", "another company"], ["Food instead", "food"], ["No thanks", "no thanks"]],
   "followup:food": [["Remind me", "yes remind me"], ["Another place", "another one"], ["Companies instead", "companies"], ["No thanks", "no thanks"]],
   "followup:news": [["More news", "more news"], ["Companies", "companies"], ["Food", "food"], ["No thanks", "no thanks"]],
+  "followup:quiz": [["Another quiz", "another quiz"], ["Something else", "something else"], ["No thanks", "no thanks"]],
+  "followup:story": [["Tell me another", "yes another one"], ["Something else", "something else"], ["No thanks", "no thanks"]],
+  "followup:phrase": [["Another phrase", "yes another one"], ["Something else", "something else"], ["No thanks", "no thanks"]],
+  segment: [["Say it again", "say it again"], ["Skip", "skip"]],
+  hazard_confirm: [["Still there", "yes"], ["It's gone", "no"]],
+  late_msg: [["Yes, draft it", "yes"], ["No", "no"]],
+  confirm_forget: [["Yes, delete", "yes"], ["Keep them", "no"]],
+  recall_company: [["Tell me", "yes"], ["No", "no"]],
+  report_kind: [["Pothole", "pothole"], ["Waterlogging", "waterlogging"], ["Accident", "accident"], ["Breakdown", "breakdown"], ["Road work", "road work"]],
 };
-const TOPIC = { companies: ["Companies nearby", "building-2"], food: ["Food", "utensils"], news: ["Local news", "newspaper"], chat: ["Just chat", "sparkles"] };
+const TOPIC = { companies: ["Companies nearby", "building-2"], food: ["Food", "utensils"], news: ["Local news", "newspaper"], chat: ["Just chat", "sparkles"],
+  quiz: ["Quick quiz", "circle-help"], story: ["Story of this place", "book-open"], phrase: ["Kannada phrase", "languages"],
+  resume_quiz: ["Finish the quiz", "circle-help"], resume_story: ["Rest of the story", "book-open"] };
 const ORD = ["first", "second", "third"];
 function chip(label, onClick, { lead = false, sub = "", ico = "" } = {}) {
   const b = document.createElement("button");
@@ -292,6 +311,10 @@ function setChips(msg) {
   if (msg.asks === "topic_choice") {
     items = (msg.options || ["companies", "food", "news"]).map((o, i) => chip((TOPIC[o] || [o])[0], say(o), { lead: i === 0, ico: (TOPIC[o] || [])[1] }));
     items.push(chip("Not now", say("no thanks")));
+  } else if (msg.asks === "segment" && msg.options && msg.options.length) {
+    // quiz answers: tap one (sent as the ordinal so it always matches)
+    items = msg.options.map((o, i) => chip(o, say(`the ${ORD[i]} one`), { lead: false }));
+    items.push(chip("Don't know", say("don't know")), chip("Stop quiz", say("stop the quiz")));
   } else if (msg.asks === "pick_company") {
     items = (msg.options || []).map((o, i) => chip(o.name, say(`the ${ORD[i]} one`), { lead: i === 0, sub: o.area || "", ico: "building-2" }));
     items.push(chip("Food instead", say("food"), { ico: "utensils" }));
@@ -323,6 +346,8 @@ function renderQuick() {
   const say = (t) => () => sendText(t, "en");
   if (S.navOn) {
     btn("Traffic ahead", "traffic-cone", say("how is the traffic ahead"));
+    btn("Quiz me", "circle-help", say("quiz me"));
+    btn("Report hazard", "flag", say("report"));
     btn("Petrol pump", "fuel", say("nearest petrol pump"));
     btn("Food", "utensils", say("food"));
     btn("Companies", "building-2", say("companies around here"));
@@ -335,7 +360,9 @@ function renderQuick() {
     btn("Food", "utensils", say("food"));
     btn("Companies", "building-2", say("companies around here"));
     btn("Where am I?", "map-pin", say("where am I"));
+    btn("Report hazard", "flag", say("report"));
   }
+  btn("Your trips", "history", () => trips.open());
 }
 
 // ------------------------------------------------------------------ route preview
@@ -404,7 +431,7 @@ function placeCard(title, sub, actions, autoCloseMs) {
   clearTimeout(pcTimer);
   if (autoCloseMs) pcTimer = setTimeout(closePlace, autoCloseMs);
 }
-function closePlace() { clearTimeout(pcTimer); $("placeCard").hidden = true; }
+function closePlace() { clearTimeout(pcTimer); $("placeCard").hidden = true; $("placeCard").dataset.kind = ""; }
 $("pcClose").onclick = closePlace;
 const savePlace = (label, place) => net.send({ type: "save_place", label, place });
 async function droppedPin(lat, lng) {
@@ -417,6 +444,53 @@ async function droppedPin(lat, lng) {
     ["Save as home", () => savePlace("home", place)],
     ["Save as work", () => savePlace("office", place)],
   ], 20000);
+}
+
+function arrivalCard() {
+  const dest = S.arrivedDest;
+  const tr = S.lastTrip && S.lastTrip.card && (!dest || S.lastTrip.card.dest === dest.name) ? S.lastTrip : null;
+  const acts = [["Done", () => net.send({ type: "stop_nav", quiet: true }), true]];
+  if (tr) acts.push(["See trip", () => { net.send({ type: "stop_nav", quiet: true }); trips.open(tr.id); }]);
+  if (S.mode === "drive") acts.push(["Save as home", () => savePlace("home", dest)], ["Save as work", () => savePlace("office", dest)]);
+  let sub = dest ? dest.name : "";
+  if (tr) {
+    const c = tr.card;
+    const bits = [`${c.minutes} min`, c.jam_minutes ? `${c.jam_minutes} stuck${c.worst_jam ? " at " + c.worst_jam : ""}` : "",
+      c.usual_minutes ? (c.minutes - c.usual_minutes >= 3 ? `${c.minutes - c.usual_minutes} slower than usual` : c.usual_minutes - c.minutes >= 3 ? `${c.usual_minutes - c.minutes} faster than usual` : "about usual") : "",
+      c.quiz ? `quiz ${c.quiz.score}/${c.quiz.total}` : "", c.notes && c.notes.length ? `${c.notes.length} note${c.notes.length > 1 ? "s" : ""}` : ""];
+    sub = [sub, bits.filter(Boolean).join(", ")].filter(Boolean).join(". ");
+  }
+  placeCard("You've arrived", sub, acts, 45000);
+  $("placeCard").dataset.kind = "arrived";
+  $("pcClose").onclick = () => { closePlace(); net.send({ type: "stop_nav", quiet: true }); $("pcClose").onclick = closePlace; };
+}
+
+// "Tell them I'm running late": Geo drafts it, you send it yourself, only once you've stopped
+function shareDraft(m) {
+  const moving = S.mode === "drive" && S.fix && (S.fix.speed_kmh || 0) > 5;
+  const send = () => {
+    if (navigator.share) navigator.share({ text: m.text }).catch(() => {});
+    else window.open(`https://wa.me/?text=${encodeURIComponent(m.text)}`, "_blank", "noopener");
+  };
+  const acts = [
+    ["Send on WhatsApp", () => window.open(`https://wa.me/?text=${encodeURIComponent(m.text)}`, "_blank", "noopener"), true],
+    ["Share…", send],
+  ];
+  placeCard(m.title || "Message ready", moving ? `“${m.text}” (send it when you've stopped)` : `“${m.text}”`, moving ? [] : acts, 60000);
+  $("placeCard").dataset.kind = "share";
+  if (moving) S.pendingShare = m;
+}
+
+// speed + limit, like a road sign: red when you're more than 10% over
+function speedChip() {
+  const c = $("speedChip");
+  const v = S.fix && S.fix.speed_kmh != null ? Math.round(S.fix.speed_kmh) : null;
+  if (!S.started || (v == null && !S.limit) || (!S.limit && (v || 0) < 3)) { c.hidden = true; return; }
+  c.hidden = false;
+  $("spNow").textContent = v == null ? "-" : v;
+  $("spLimit").hidden = !S.limit;
+  $("spLimit").textContent = S.limit || "";
+  c.classList.toggle("over", !!(S.limit && v != null && v > S.limit * 1.1));
 }
 
 // ------------------------------------------------------------------ messages from Geo
@@ -448,7 +522,7 @@ async function onMessage(m) {
       if (!m.main) {
         S.route = null; S.alts = []; S.dest = null; S.nav = null;
         map.setRoute(null); setNav(false); $("preview").hidden = true; clearTimeout(pvTimer);
-        if (snap === "peek") setSnap("half");
+        if (snap === "peek" && !trips.isOpen) setSnap("half");
         break;
       }
       const d = m.dest || {};
@@ -479,14 +553,18 @@ async function onMessage(m) {
     case "notice": toast(m.key || "notice", m.text, m.level || "warn", { ms: 7000 }); break;
     case "arrived":
       if (S.sim.on) stopSim();
-      setTimeout(() => {
-        const dest = m.dest;
-        const acts = [["Done", () => net.send({ type: "stop_nav", quiet: true }), true]];
-        if (S.mode === "drive") acts.push(["Save as home", () => savePlace("home", dest)], ["Save as work", () => savePlace("office", dest)]);
-        placeCard("You've arrived", dest ? dest.name : "", acts, 45000);
-        $("pcClose").onclick = () => { closePlace(); net.send({ type: "stop_nav", quiet: true }); $("pcClose").onclick = closePlace; };
-      }, 1500);
+      S.arrivedDest = m.dest;
+      setTimeout(arrivalCard, 1500);
       break;
+    case "limit": S.limit = m.kmh; speedChip(); break;
+    case "roadwatch": map.setRoadwatch(m.cameras, m.hazards); break;
+    case "trip_saved":
+      S.lastTrip = m.trip;
+      if (!$("placeCard").hidden && $("placeCard").dataset.kind === "arrived") arrivalCard();
+      trips.refresh();
+      break;
+    case "trips_changed": trips.refresh(); toast("trips", "Your trips are deleted.", "info"); break;
+    case "share_draft": shareDraft(m); break;
     case "stt_unavailable":
       mic.setMode(false);
       toast("stt", "Voice recognition is unavailable right now. Using the phone's own recogniser.", "warn");
@@ -500,6 +578,7 @@ async function onSay(m) {
   if (m.replay) { setGeo(restState()); return; }   // reconnect: show the open question, don't repeat it
   addHist("geo", m.text);
   if (m.kind === "turn" && navigator.vibrate) navigator.vibrate(80);
+  if (m.kind === "alert") { speaker.earcon("alert"); if (navigator.vibrate) navigator.vibrate([60, 60, 60]); await new Promise((r) => setTimeout(r, 250)); }
   if (m.asks && snap === "peek") layoutSheet();
   wake.pause();
   mic.cancel();
@@ -566,7 +645,7 @@ function onFix(p) {
     if (moved > 8) { heading = bearing(S.lastHeadingPos, pos); S.lastHeadingPos = pos; }
   } else if (!S.lastHeadingPos) S.lastHeadingPos = pos;
   if (heading != null) S.heading = heading;
-  const kmh = c.speed != null && c.speed >= 0 ? c.speed * 3.6 : 0;
+  const kmh = c.speed != null && c.speed >= 0 && !Number.isNaN(c.speed) ? c.speed * 3.6 : null;  // null: Geo works it out
   pushLocation(pos, S.heading, kmh, c.accuracy);
 }
 
@@ -575,7 +654,9 @@ function pushLocation(pos, heading, kmh, accuracy = 10) {
   S.pos = pos;
   S.lastFixAt = Date.now();
   S.gpsLost = false;
-  S.fix = { lat: pos[0], lng: pos[1], heading, speed_kmh: Math.round(kmh * 10) / 10, accuracy: Math.round(accuracy) };
+  S.fix = { lat: pos[0], lng: pos[1], heading, speed_kmh: kmh == null ? null : Math.round(kmh * 10) / 10, accuracy: Math.round(accuracy) };
+  speedChip();
+  if (S.pendingShare && (kmh || 0) < 5) { const d = S.pendingShare; S.pendingShare = null; if (!$("placeCard").hidden && $("placeCard").dataset.kind === "share") shareDraft(d); }
   map.setPosition(pos[0], pos[1], heading, kmh, accuracy);
   gpsChip();
   if (S.navOn) renderBanner();
@@ -649,8 +730,10 @@ function startDemo(demo) {
     const r = S.route;
     if (!r || S.sim.paused || !$("preview").hidden) return;
     const jam = r.jams.find(([a, b]) => S.sim.m >= a && S.sim.m < b);
-    const kmh = jam ? Math.max(jam[2], 2.5) : 26;
-    S.sim.m = Math.min(r.length_m, S.sim.m + (kmh / 3.6) * S.sim.x * dt);
+    const kmh = jam ? Math.max(jam[2], 3) : 26;
+    // the jam is time-lapsed less (about 3 minutes), so there's time for the quiz Geo offers in it
+    const x = jam ? Math.min(S.sim.x, S.sim.jamX) : S.sim.x;
+    S.sim.m = Math.min(r.length_m, S.sim.m + (kmh / 3.6) * x * dt);
     const p = pointAt(r.points, S.cum, S.sim.m), ahead = pointAt(r.points, S.cum, S.sim.m + 15);
     pushLocation(p, bearing(p, ahead), kmh);
     $("demoFill").style.width = `${(100 * S.sim.m) / r.length_m}%`;
@@ -697,8 +780,10 @@ function setMode(mode, keep = false) {
   map.pos = null; map.shown = null; map.follow = true;
   $("where").textContent = mode === "demo" ? "Simulated GPS, BTM Layout" : "Finding you…";
   if (mode === "demo") stopGps(); else { stopSim(); startGps(); }
+  S.limit = null; speedChip(); map.setRoadwatch([], []);
+  if (trips.isOpen) trips.close();
   caption(mode === "demo"
-    ? "This replays a real rush-hour drive from BTM Layout through Silk Board. Geo talks as if you were in the car: answer out loud or tap a reply."
+    ? "A rush-hour drive from BTM Layout through Silk Board. Watch Geo spot the jam, start a quiz, warn you about a speed camera and a waterlogged road, and recap the trip at the end. Answer out loud or tap a reply."
     : "Hi, I'm Geo. Tell me where we're going, or just say “Hey Geo”.");
   $("youLine").textContent = "";
   gpsChip();
@@ -952,4 +1037,5 @@ layoutSheet();
 net.connect();
 setTimeout(() => { if (!map.map.loaded() && map.loadFailed) toast("map", "The map couldn't load. Check your connection; Geo can still talk.", "warn", { ms: 8000 }); }, 9000);
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
-window.geo = { S, map, net, prefs, setSnap }; // handy for debugging and the UI tests
+$("btnTrips").onclick = () => (trips.isOpen ? trips.close() : trips.open());
+window.geo = { S, map, net, prefs, setSnap, trips }; // handy for debugging and the UI tests

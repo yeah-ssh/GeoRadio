@@ -22,7 +22,12 @@ SPEEDUP = 8 if MODE == "demo" else 15
 ANSWERS = {
     "destination": ["take me to Manyata Tech Park"],
     "reroute": ["nahi, isi raste pe chalo"],
-    "topic_choice": ["companies", "food please", "no thanks"],
+    "topic_choice": ["quiz", "companies", "no thanks"],
+    "segment": ["the first one", "no idea", "kempe gowda"],
+    "followup:quiz": ["something else"],
+    "followup:story": ["no"],
+    "hazard_confirm": ["yes, still there"],
+    "late_msg": ["yes"],
     "followup:companies": ["tell me more", "another one", "no"],
     "followup:food": ["yes remind me"],
     "followup:news": ["no"],
@@ -85,7 +90,12 @@ async def main():
                     st["nav_shown"] = True
                     print("  ~~ nav banner:", m["next"], "eta", m["eta_min"], "min")
                 elif m["type"] == "arrived":
+                    st["arrived"] = True
+                elif m["type"] == "trip_saved":
+                    print("  ~~ trip saved:", m["trip"]["card"])
                     st["done"] = True
+                elif m["type"] in ("limit", "roadwatch", "share_draft"):
+                    print(f"  ~~ {m['type']}:", {k: (v if not isinstance(v, list) else len(v)) for k, v in m.items() if k != "type"})
                 elif m["type"] == "transcript":
                     pass
 
@@ -98,7 +108,8 @@ async def main():
         else:
             await send({"type": "ready"})
         extra = {60: "Hey Geo, how long till we reach?", 140: "is there a petrol pump on the way?",
-                 220: "what's the weather like there?"} if MODE == "drive" else {}
+                 220: "what's the weather like there?", 260: "note: call the bank tomorrow",
+                 300: "pothole"} if MODE == "drive" else {40: "note: buy milk on the way back"}
         for step in range(900):
             r = st["route"]
             if r:
@@ -114,8 +125,8 @@ async def main():
                 print(f"        >> driver: {extra[step]}")
                 await send({"type": "utterance_text", "text": extra[step], "lang": "en"})
             await asyncio.sleep(0.25)
-            if st["done"] or (r and st["m"] >= r["length_m"]):
-                await asyncio.sleep(3)
+            if st["done"] or (r and st["m"] >= r["length_m"] and not st.get("arrived")):
+                await asyncio.sleep(6)
                 break
         task.cancel()
         kinds = [f"{s['kind']}/{s.get('asks') or '-'}" for s in st["said"]]

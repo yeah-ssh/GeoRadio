@@ -16,6 +16,26 @@ NO = ["no", "nope", "nah", "nahi", "nahin", "mat", "rehne do", "don't", "dont", 
       "vendam", "venda", "नहीं", "नही", "मत", "रहने दो", "ಬೇಡ", "ಇಲ್ಲ", "வேண்டாம்", "வேணாம்", "இல்ல"]
 
 INTENTS: list[tuple[str, list[str]]] = [
+    ("forget_trips", ["forget my trips", "delete my trips", "forget my drives", "delete my drives", "delete my history",
+                      "forget my history", "clear my trips", "meri trips delete", "मेरी यात्राएँ मिटा", "ನನ್ನ ಪ್ರಯಾಣ ಅಳಿಸು",
+                      "என் பயணங்களை அழி"]),
+    ("note", ["take a note", "make a note", "note this", "note that", "note down", "remind me to", "remind me about",
+              "remember to", "don't let me forget", "yaad dilana", "yaad dila dena", "yaad rakhna", "note karo", "note kar lo",
+              "याद दिलाना", "याद रखना", "नोट कर", "ನೆನಪಿಸು", "ನೆನಪಿಸಿ", "ನೋಟ್ ಮಾಡು", "ஞாபகப்படுத்து", "நோட் பண்ணு",
+              "குறிச்சுக்கோ"]),
+    ("recall", ["you suggested", "you recommended", "you told me about", "you mentioned", "what did you suggest",
+                "what did you recommend", "place you suggested", "cafe you suggested", "that place you", "batayi thi",
+                "bataya tha", "suggest kiya", "जो तुमने बताया", "आपने बताया था", "ನೀನು ಹೇಳಿದ್ದ", "நீ சொன்ன"]),
+    ("late", ["running late", "i'm late", "im late", "i am late", "be late", "tell them i'm late", "will i make it",
+              "will we make it", "late ho", "late ho raha", "der ho", "देर हो", "लेट हो", "ತಡ ಆಗುತ್ತೆ", "ಲೇಟ್ ಆಗುತ್ತೆ",
+              "லேட் ஆகும்", "லேட் ஆயிடும்"]),
+    ("deadline", ["meeting at", "have to be there by", "need to be there by", "need to reach by", "have to reach by",
+                  "reach by", "pahunchna hai", "baje tak", "बजे तक", "ಗಂಟೆಗೆ ತಲುಪ", "மணிக்குள்ள"]),
+    ("quiz", ["quiz me", "quiz", "trivia", "play a game", "a game", "khel", "क्विज़", "क्विज", "ಕ್ವಿಜ್", "ರಸಪ್ರಶ್ನೆ", "க்விஸ்",
+              "வினாடி வினா"]),
+    ("story", ["tell me a story", "a story", "story of", "story", "kahani", "kahaani", "कहानी", "ಕಥೆ", "கதை"]),
+    ("phrase", ["teach me kannada", "kannada phrase", "kannada word", "kannada sikha", "कन्नड़ सिखा", "ಕನ್ನಡ ಕಲಿಸು",
+                "கன்னடம் கத்துக்கொடு"]),
     ("profile", ["what do you know about me", "about me", "mere baare", "mere bare", "मेरे बारे",
                  "ನನ್ನ ಬಗ್ಗೆ", "என்னை பத்தி", "என்ன பத்தி", "என்னைப் பற்றி"]),
     ("dislike", ["don't like", "dont like", "do not like", "hate", "less of", "less like this", "no more",
@@ -126,15 +146,22 @@ def yes_no(text: str) -> Optional[bool]:
 DEST_STRIP = re.compile(r"\b(hey geo|hey jio|geo|please|take me to|go to|navigate to|navigate|directions to|le chalo|"
                         r"jaana hai|jana hai|chalo|mujhe|i want to|let's go to|lets go to|drive to|take me|drive me|head to|go)\b", re.I)
 
-# What the rider picks when Geo asks "companies, food or news?"
+# What the rider picks when Geo asks "quiz, a story, or companies?"
 CHOICES: list[tuple[str, list[str]]] = [
+    ("resume", ["finish", "continue", "resume", "carry on", "pick up", "jaari", "pura karo", "poora karo", "आगे बढ़",
+                "पूरा कर", "ಮುಂದುವರಿಸು", "தொடரு", "தொடரலாம்", "rest of"]),
+    ("quiz", ["quiz", "trivia", "game", "questions", "sawal", "khel", "क्विज़", "क्विज", "सवाल", "ಕ್ವಿಜ್", "ಪ್ರಶ್ನೆ", "க்விஸ்",
+              "கேள்வி"]),
+    ("story", ["story", "stories", "kahani", "kahaani", "history", "itihas", "कहानी", "इतिहास", "ಕಥೆ", "ಇತಿಹಾಸ", "கதை",
+               "வரலாறு"]),
+    ("phrase", ["kannada", "phrase", "कन्नड़", "ಕನ್ನಡ", "கன்னட"]),
     ("companies", ["company", "companies", "office", "offices", "tech", "startup", "startups", "business", "kampani", "kampaniyan", "कंपन", "ಕಂಪನಿ", "ಕಂಪೆನಿ",
-                   "கம்பெனி", "நிறுவன", "first", "pehla", "पहला", "ಮೊದಲ", "முதல்"]),
+                   "கம்பெனி", "நிறுவன"]),
     ("food", ["food", "eat", "hungry", "restaurant", "restaurants", "chai", "tea", "coffee", "dosa", "snack", "snacks",
               "khana", "khaana", "bhook", "bhookh", "lunch", "dinner", "breakfast", "खाना", "भूख", "चाय", "ಊಟ", "ತಿಂಡಿ", "ಹಸಿವು", "ಕಾಫಿ", "சாப்பாடு", "சாப்பிட", "பசி", "டீ",
-              "காபி", "second", "doosra", "दूसरा", "ಎರಡನೇ", "இரண்டாவது"]),
+              "காபி"]),
     ("news", ["news", "khabar", "headlines", "happening", "ख़बर", "खबर", "न्यूज़", "ಸುದ್ದಿ", "ನ್ಯೂಸ್", "செய்தி",
-              "நியூஸ்", "third", "teesra", "तीसरा", "ಮೂರನೇ", "மூன்றாவது"]),
+              "நியூஸ்"]),
 ]
 ANOTHER = ["another", "next", "other", "something else", "different", "aur", "dusra", "doosra", "koi aur",
            "और", "दूसरा", "कोई और", "ಬೇರೆ", "ಇನ್ನೊಂದು", "வேற", "இன்னொன்னு", "இன்னொரு"]
@@ -160,6 +187,8 @@ def classify(text: str) -> Optional[Intent]:
     category = _first(t, CATEGORIES)
     topic = _first(t, TOPICS)
     place = _first(t, PLACES)
+    if re.match(r"^\s*(hey\s+|ok\s+)?(geo\s+)?note\b", t):  # "Geo, note: call the bank"
+        return Intent("note")
     for name, kws in INTENTS:
         if name == "nearby":
             if category:
@@ -201,3 +230,73 @@ def ordinal(text: str) -> Optional[int]:
         if has_any(t, ORDINALS[i]):
             return i
     return None
+
+
+# ---------------------------------------------------------------- v4 helpers: notes, hazards, deadlines
+NOTE_STRIP = re.compile(r"^.*?\b(take a note|make a note|note this|note that|note down|note|remind me to|remind me about|"
+                        r"remember to|don't let me forget to|don't let me forget|yaad dila dena|yaad dilana|yaad rakhna|"
+                        r"note karo|note kar lo)\b[:,]?\s*(that\s+)?", re.I)
+
+
+def note_text(text: str) -> str:
+    """'Hey Geo, remind me to call the bank' -> 'call the bank'."""
+    out = NOTE_STRIP.sub("", text.strip(), count=1).strip(" .,!?:")
+    out = re.sub(r"\s*(yaad dilana|yaad dila dena|याद दिलाना|याद रखना|नोट कर( लो| लेना)?|ನೆನಪಿಸು|ನೆನಪಿಸಿ|ஞாபகப்படுத்து|"
+                 r"குறிச்சுக்கோ|நோட் பண்ணு)\s*$", "", out).strip(" .,!?:।")
+    return out
+
+
+HAZARD_WORDS: list[tuple[str, list[str]]] = [
+    ("pothole", ["pothole", "potholes", "pot hole", "gaddha", "gadda", "gaddhe", "गड्ढा", "गड्ढे", "ಗುಂಡಿ", "குழி", "பள்ளம்"]),
+    ("waterlogging", ["waterlogging", "water logging", "waterlogged", "flooded", "flooding", "paani bhara", "pani bhara",
+                      "पानी भरा", "ನೀರು ನಿಂತ", "ನೀರು ತುಂಬ", "தண்ணி தேங்கி", "தண்ணீர் தேங்கி"]),
+    ("accident", ["accident", "crash", "collision", "durghatna", "हादसा", "दुर्घटना", "एक्सीडेंट", "ಅಪಘಾತ", "ಆಕ್ಸಿಡೆಂಟ್",
+                  "விபத்து", "ஆக்சிடென்ட்"]),
+    ("breakdown", ["breakdown", "broken down", "broke down", "stalled", "gaadi kharab", "गाड़ी खराब", "बंद पड़ी",
+                   "ಕೆಟ್ಟು ನಿಂತ", "பழுதா", "ரிப்பேர்"]),
+    ("roadwork", ["road work", "roadwork", "road works", "construction", "digging", "khudai", "खुदाई", "ಕಾಮಗಾರಿ", "ರಸ್ತೆ ಕೆಲಸ",
+                  "ரோடு வேலை"]),
+    ("debris", ["debris", "tree fallen", "fallen tree", "tree fell", "ped gira", "पेड़ गिरा", "ಮರ ಬಿದ್ದ", "மரம் விழுந்"]),
+]
+REPORT_VERBS = ["report", "there's a", "there is a", "big", "huge", "watch out", "careful", "hai yahan", "यहाँ", "ಇಲ್ಲಿ", "இங்க"]
+QUESTION = re.compile(r"\?|^\s*(any|is there|are there|kya|kahin|kahan)\b", re.I)
+
+
+def hazard_kind(text: str) -> Optional[str]:
+    return _first(_norm(text), HAZARD_WORDS)
+
+
+def is_report(text: str) -> bool:
+    """'Hey Geo, pothole!' is a report; 'any accidents ahead?' is a traffic question."""
+    if QUESTION.search(text):
+        return False
+    t = _norm(text)
+    if has_any(t, ["report"]):
+        return True
+    return hazard_kind(text) is not None and len(t.split()) <= 7
+
+
+def deadline_from(text: str, now=None):
+    """'I have a meeting at 7:30' -> the next 7:30 (am/pm inferred) as a datetime, else None."""
+    from datetime import datetime, timedelta
+    now = now or datetime.now()
+    m = re.search(r"\b(?:at|by|before|till|until|tak)?\s*(\d{1,2})(?:[:.](\d{2}))?\s*(am|pm|a\.m\.|p\.m\.|baje|बजे)?",
+                  text.lower())
+    if not m:
+        return None
+    h, mi, ampm = int(m.group(1)), int(m.group(2) or 0), (m.group(3) or "").replace(".", "")
+    if h > 23 or mi > 59:
+        return None
+    if ampm == "pm" and h < 12:
+        h += 12
+    elif ampm == "am" and h == 12:
+        h = 0
+    cand = now.replace(hour=h % 24, minute=mi, second=0, microsecond=0)
+    if not ampm or ampm in ("baje", "बजे"):
+        if h <= 12:  # "at 7" while it's 5 pm -> 7 pm
+            options = [cand, cand + timedelta(hours=12)] if h < 12 else [cand]
+            future = [c for c in options if c > now - timedelta(minutes=10)]
+            cand = min(future) if future else cand + timedelta(days=1)
+    if cand < now - timedelta(minutes=10):
+        cand += timedelta(days=1)
+    return cand

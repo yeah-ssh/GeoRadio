@@ -22,26 +22,44 @@ from typing import Awaitable, Callable, Optional
 import httpx
 
 from . import config
+from collections import Counter
+
 from .companies import Companies
 from .director import P0, P1, P2, Director, Item
 from .events import Events, spoken_time
+from .flow import Flow
 from .geo import LatLng, haversine, point_at, project
 from .geocode import Geocoder
-from .i18n import dist, maneuver, norm_lang, options_phrase, t, w
-from .intents import Intent, choose, classify, ordinal, wants_another, wants_more, yes_no
+from .i18n import dist, kmh, maneuver, norm_lang, options_phrase, t, w
+from .intents import (Intent, choose, classify, deadline_from, has_any, hazard_kind, is_report, note_text, ordinal,
+                      wants_another, wants_more, yes_no, _norm)
+from .jam import JamPace, JamTracker
+from .journal import RECOMMEND, Journal, _ago
 from .news import News
 from .places import Places
 from .prefs import Prefs
+from .roadwatch import RoadWatch
 from .sarvam import Sarvam
 from .search import find_destination, tokens
+from .segments import SEGMENTS, plan
 from .traffic import OsrmProvider, Route, TomTomProvider, alt_name, detect, make_provider, same_path
 from .weather import Weather
+from .wiki import Wiki
 
 log = logging.getLogger("georadio.session")
 CHOICE_TOPICS = ["companies", "food", "news"]
 # Commands answered instantly and deterministically; everything else goes to the LLM brain.
 FAST_INTENTS = {"quiet", "stop_nav", "skip", "destination", "eta", "traffic", "nearby", "where", "companies",
-                "news", "weather", "profile", "save_place", "other_route"}
+                "news", "weather", "profile", "save_place", "other_route",
+                "quiz", "story", "phrase", "note", "recall", "late", "deadline", "forget_trips"}
+SOMETHING_ELSE = ["something else", "anything else", "kuch aur", "kuch or", "koi aur cheez", "कुछ और", "ಬೇರೆ ಏನಾದ್ರೂ",
+                  "ಬೇರೆ ಏನಾದರೂ", "வேற ஏதாவது"]
+RECALL_STOP = {"you", "suggested", "recommended", "told", "tell", "me", "about", "that", "the", "where", "was", "what",
+               "did", "place", "which", "yesterday", "today", "hey", "geo", "take", "go", "to", "there", "a", "is",
+               "mentioned", "of", "again", "one", "last", "time", "week", "jio"}
+RECALL_TYPES = {"cafe": "food", "coffee": "food", "restaurant": "food", "eat": "food", "food": "food", "dosa": "food",
+                "chai": "food", "tea": "food", "hotel": "food", "company": "company", "companies": "company",
+                "office": "company", "startup": "company"}
 
 
 async def _drop(_msg: dict) -> None:  # socket gone: messages go nowhere until the phone reconnects
@@ -59,13 +77,17 @@ class Services:
     prefs: Prefs
     companies: Companies
     weather: Weather
+    flow: Flow
+    journal: Journal
+    roadwatch: RoadWatch
+    wiki: Wiki
 
     @classmethod
     def create(cls) -> "Services":
         client = httpx.AsyncClient()
         news = News(client)
         return cls(client, Sarvam(client), Places(client), Geocoder(client), news, Events(), Prefs(),
-                   Companies(client, news), Weather(client))
+                   Companies(client, news), Weather(client), Flow(client), Journal(), RoadWatch(), Wiki(client))
 
 
 class Session:
@@ -101,6 +123,32 @@ class Session:
         self.voice_muted = False
         self._notified: set[str] = set()
         self._fallback = None
+        # Jam Sense + jam sessions
+        self.jam_tracker = JamTracker(self._jam_pace())
+        self.jam_open_due = False
+        self.jam_opened_at = 0.0
+        self.segment = None                   # the quiz / story / phrase that's running
+        self._last_story = None
+        self.jam_said_at = 0.0
+        self.jam_offers = 0                   # extra offers made in this jam (Geo never nags)
+        self.paused_segment = None            # ... or the one the clearing road interrupted
+        self._flow_busy = False
+        self._last_fix: Optional[tuple[float, LatLng]] = None
+        self._last_tick = time.time()
+        # Trip Journal
+        self.trip: Optional[dict] = None
+        self.last_recap: Optional[dict] = None
+        self.deadline: Optional[datetime] = None
+        self.late_warned = False
+        # Road Watch
+        self.speed_limit: Optional[int] = None
+        self._over_since: Optional[float] = None
+        self._limit_said: set = set()
+        self._rw_said: set = set()            # cameras / hazards already announced
+        self._rw_watch: dict = {}             # hazard id -> closest approach, to ask "still there?" after passing
+        self._rw_near: tuple[float, list, list] = (0.0, [], [])
+        self._rw_sent: Optional[tuple] = None
+        self.demo_rw: dict = {"cameras": [], "reports": []}
         self.reset_nav()
         from .brain import Brain  # local import to avoid a cycle
         self.brain = Brain(self)
@@ -133,6 +181,13 @@ class Session:
     def _pace(self, name: str) -> float:
         """Pacing knobs; the compressed demo ride uses shorter ones."""
         return getattr(config, ("DEMO_" if self.mode == "demo" else "") + name)
+
+    def _jam_pace(self) -> JamPace:
+        demo = self.mode == "demo"
+        return JamPace(open_after_s=self._pace("JAM_OPEN_AFTER_S"), stuck_kmh=config.STUCK_SPEED_KMH,
+                       stuck_after_s=self._pace("STUCK_AFTER_S"), clear_kmh=12 if demo else config.JAM_CLEAR_KMH,
+                       clear_after_s=self._pace("JAM_CLEAR_AFTER_S"), settle_s=8 if demo else 30,
+                       flow_ratio=config.JAM_FLOW_RATIO, window_s=4 if demo else 12)
 
     # ------------------------------------------------------------ transport
     async def send(self, msg: dict) -> None:
@@ -169,11 +224,11 @@ class Session:
             opts = [{"name": o["name"], "area": o.get("area", "")} for o in opts]
         return {"type": "say", "id": item.id, "text": item.text, "lang": item.lang, "kind": item.kind,
                 "priority": item.priority, "expect_reply": item.expect_reply, "asks": p.get("type"),
-                "topic": p.get("topic"), "options": opts, "audio": audio}
+                "topic": p.get("topic") or p.get("seg"), "options": opts, "audio": audio}
 
     async def _play_item(self, item: Item, _start: bool) -> None:
         if item.pending:  # people answer before the question finishes ("haan" mid-sentence)
-            self.pending = {**item.pending, "expires": time.time() + 60}
+            self.pending = {**item.pending, "expires": time.time() + 60, "asked": time.time()}
             self.last_question = item
         self._log("geo", item.text)
         audio = None if self.voice_muted else await self.svc.sarvam.tts(item.text, item.lang)
@@ -181,6 +236,8 @@ class Session:
 
     def _log(self, who: str, text: str) -> None:
         self.log = (self.log + [{"who": who, "text": text, "ts": round(time.time())}])[-30:]
+        if who in ("you", "geo") and text:
+            self.trip_event(who, text=text[:600])  # the trip's conversation, for the Trips screen and recall
 
     async def _stop_item(self, item_id: int) -> None:
         await self.send({"type": "stop_say", "id": item_id})
@@ -221,8 +278,9 @@ class Session:
             self.set_prefs(msg)
         elif typ == "say_done":
             item = self.director.done(int(msg.get("id", -1)))
-            if item and item.pending and msg.get("completed", True):
-                self.pending = {**item.pending, "expires": time.time() + 30}
+            if item and item.pending and msg.get("completed", True) and (
+                    self.pending is None or self.pending.get("type") == item.pending.get("type")):
+                self.pending = {**item.pending, "expires": time.time() + 30, "asked": time.time()}
         elif typ == "barge_in":  # wake word heard while Geo was talking
             await self.director.interrupt()
         elif typ in ("utterance_audio", "utterance_text"):
@@ -245,10 +303,13 @@ class Session:
         mode = "demo" if msg.get("mode") == "demo" else "drive"
         resumed = mode == self.mode and (self.greeted or self.route is not None)
         if mode != self.mode:
+            await self.finish_trip(arrived=False, speak=False)
             self.mode = mode
             self.reset_nav()
             self.greeted = False
             self.pending = None
+            self.segment = self.paused_segment = None
+            self.jam_tracker = JamTracker(self._jam_pace())
             self.director.drop(lambda _i: True)
             await self.director.interrupt()
         if not resumed:
@@ -259,6 +320,13 @@ class Session:
             self.saved = {"home": {"name": "BTM Layout", "lat": d["start"][0], "lng": d["start"][1]},
                           "office": {"name": "HSR Layout office", "lat": d["end"][0], "lng": d["end"][1]}}
             info = {"demo": {"start": d["start"], "end": d["end"]}}
+            try:  # the demo driver has done this commute before: "usual" times and a Trips history
+                main, _ = self.provider.build()
+                planned = main.travel_s / 60
+                self.svc.journal.seed_demo(self.user, main.points, self.saved["home"], self.saved["office"],
+                                           [planned - 5, planned - 4, planned - 6, planned - 5.5])
+            except Exception:
+                log.exception("demo seed failed")
         else:
             self._load_places()
         if self._task is None:
@@ -333,21 +401,51 @@ class Session:
         self.ask(t("greet_drive", self.lang), {"type": "destination"}, kind="greeting")
 
     async def start_demo(self, msg: dict) -> None:
+        await self.finish_trip(arrived=False, speak=False)
         self.reset_nav()
         self.pending = None
         self.quiet_until = 0.0
         self.last_ask = 0.0
         self.said = {"companies": set(), "food": set()}
+        self.segment = self.paused_segment = None
+        self.jam_tracker = JamTracker(self._jam_pace())
+        self.jam_open_due = False
+        self.director.drop(lambda _i: True)
+        self.deadline, self.late_warned = None, False
+        self._rw_said, self._rw_watch, self._limit_said, self._rw_sent = set(), {}, set(), None
         self.pos = tuple(msg.get("start") or self.provider.data["start"])
         self.dest = dict(self.saved["office"])
         await self.poll_route(force=True)
+        self._demo_roadwatch()
+        self.start_trip()
         self.greeted = True
         self.say("greet_demo", P1, kind="greeting", dest=self.dest["name"],
                  eta=max(1, round(self.route.remaining_s(self.pos_m) / 60)))
+        await self._send_roadwatch(force=True)
+
+    def _demo_roadwatch(self) -> None:
+        """Scripted like the Silk Board jam: a speed camera on Hosur Road before it, and a waterlogging
+        report another driver left after it (so the demo shows the 'still there?' check)."""
+        r = self.route
+        jam_start = r.sections[0].start_m if r.sections else r.length_m * 0.4
+        jam_end = r.sections[0].end_m if r.sections else r.length_m * 0.5
+        cam = point_at(max(250.0, jam_start * 0.45), r.points, r.cum)
+        wet = point_at(jam_end + (r.length_m - jam_end) * 0.45, r.points, r.cum)
+        self.demo_rw = {
+            "cameras": [{"id": "demo-cam", "lat": cam[0], "lng": cam[1], "kind": "speed", "limit": 40,
+                         "source": "demo"}],
+            "reports": [{"id": "demo-wet", "kind": "waterlogging", "lat": wet[0], "lng": wet[1], "heading": None,
+                         "ts": time.time() - 1800, "user": "another-driver", "yes": 2, "no": 0,
+                         "expires": time.time() + 3600}],
+        }
 
     async def close(self) -> None:
         if self._task:
             self._task.cancel()
+        try:
+            await self.finish_trip(arrived=False, speak=False)
+        except Exception:
+            log.exception("could not close the trip")
 
     async def _loop(self) -> None:
         while True:
@@ -360,15 +458,24 @@ class Session:
                 log.exception("tick failed")
 
     async def tick(self) -> None:
-        if self.pos and time.time() - self._last_loc > 25:
-            self._last_loc = time.time()
+        now = time.time()
+        dt, self._last_tick = min(5.0, now - self._last_tick), now
+        if self.pos and now - self._last_loc > 25:
+            self._last_loc = now
             asyncio.create_task(self._send_locality())
         if self.nav_active:
             await self.poll_route()
-        if self.pending and time.time() > self.pending.get("expires", 1e18):
+        if self.pending and now > self.pending.get("expires", 1e18):
+            if self.pending.get("type") == "topic_choice":
+                self.jam_offers = 99  # an offer nobody answered: don't ask again in this jam
             self.pending = None
         await self.director.pump()
+        await self.jam_tick(now, dt)
         self.companion_tick()
+        self.late_tick()
+        await self.trip_tick(now)
+        if self.pos and now - self._rw_near[0] > 20:
+            await self._send_roadwatch()
         await self.director.pump()
 
     async def _send_locality(self) -> None:
@@ -378,17 +485,32 @@ class Session:
 
     # ------------------------------------------------------------ location + navigation
     async def on_location(self, msg: dict) -> None:
-        self.pos = (float(msg["lat"]), float(msg["lng"]))
-        self.speed_kmh = max(0.0, float(msg.get("speed_kmh") or 0))
+        now = time.time()
+        pos = (float(msg["lat"]), float(msg["lng"]))
+        raw = msg.get("speed_kmh")
+        if raw is None and self._last_fix and 0.5 < now - self._last_fix[0] < 15:
+            # phone didn't report a speed: work it out from how far we moved (smoothed)
+            v = haversine(self._last_fix[1], pos) / (now - self._last_fix[0]) * 3.6
+            raw = 0.6 * self.speed_kmh + 0.4 * min(v, 150)
+        self._last_fix = (now, pos)
+        self.pos = pos
+        self.speed_kmh = max(0.0, float(raw or 0))
         if msg.get("heading") is not None:
             self.heading = float(msg["heading"])
         if self.speed_kmh > 12:
             self.moved = True
         if self.speed_kmh < config.STUCK_SPEED_KMH:
-            self.slow_since = self.slow_since or time.time()
+            self.slow_since = self.slow_since or now
         else:
             self.slow_since = None
+        if (msg.get("accuracy") or 0) < 80:
+            self.jam_tracker.feed(now, self.speed_kmh)
+        if self.trip is None and self.mode == "drive" and self.moved and self.speed_kmh > 12:
+            self.start_trip()
+        self.record_path()
         if not self.nav_active:
+            self.check_roadwatch()
+            await self.director.pump()
             return
         self.pos_m, off_by, _ = project(self.pos, self.route.points, self.route.cum)
         if self.mode == "drive" and off_by > 60 and (msg.get("accuracy") or 0) < 50:
@@ -405,6 +527,7 @@ class Session:
         self.check_traffic()
         self.check_turns()
         self.check_poi_reminder()
+        self.check_roadwatch()
         self.check_arrival()
         if time.time() - self._last_nav_sent > 0.8 and self.route:
             self._last_nav_sent = time.time()
@@ -509,11 +632,13 @@ class Session:
         if ev.key in self.announced or ev.delay_s < 120 or ev.remaining_jam_m < 200:
             return
         self.announced.add(ev.key)
+        self.jam_said_at = time.time()
         near = t("near", self.lang, place=ev.place) if ev.place else ""
         text = t("jam", self.lang, len=int(round(ev.length_m / 50) * 50), near=near,
                  clear=max(1, round(ev.clear_s / 60)))
         if self.alt is not None and not ev.inside and ev.alt_saves_s >= 180 and ev.alt_via:
             self.offered_at = time.time()
+            self.trip_event("reroute_offer", via=ev.alt_via, saves_min=round(ev.alt_saves_s / 60))
             self.ask(text + t("jam_alt", self.lang, via=ev.alt_via, saves=round(ev.alt_saves_s / 60)),
                      {"type": "reroute", "via": ev.alt_via}, P0, kind="traffic")
         else:
@@ -582,9 +707,12 @@ class Session:
         if self.route.length_m - self.pos_m < 50:
             self.arrived = True
             self.pending, self.jam, self.declined_at = None, None, 0.0
-            self.director.drop(lambda i: i.kind == "companion")
+            self.segment = self.paused_segment = None
+            self.jam_open_due = False
+            self.director.drop(lambda i: i.kind in ("companion", "segment"))
             self.say("arrived", P1, kind="arrived", dest=self.dest["name"])
             asyncio.create_task(self.send({"type": "arrived", "dest": self.dest}))
+            asyncio.create_task(self._guarded(self.finish_trip(arrived=True, speak=True)))
 
     async def start_navigation(self, query: Optional[str] = None, place: Optional[dict] = None,
                                announce: bool = True) -> dict:
@@ -640,6 +768,12 @@ class Session:
         self.announcing = False
         if self.pending and self.pending.get("type") in ("destination", "pick_place"):
             self.pending = None
+        if self.trip is None:
+            self.start_trip()
+        else:
+            self.svc.journal.set_dest(self.trip["id"], self.dest)
+            self.trip["planned_s"] = r.travel_s
+        self.trip_event("destination", name=self.dest["name"], km=info["km"], minutes=info["minutes"])
         if not announce:
             self.cue_hold_until = time.time() + 6  # let the LLM's own answer go first
         self._add_recent(self.dest)
@@ -684,8 +818,11 @@ class Session:
         self.say("route_chosen", P1, kind="nav", via=via, min=max(1, round(new.remaining_s(self.pos_m) / 60)))
 
     async def stop_navigation(self, announce: bool = True) -> None:
+        was_done = self.arrived
         self.reset_nav()
         self.pending = None
+        if self.mode == "demo" and not was_done:
+            await self.finish_trip(arrived=False, speak=False)
         await self.send({"type": "route", "main": None, "alt": None, "alts": [], "dest": None})
         if announce:
             self.say("nav_stopped", P1, kind="nav")
@@ -703,40 +840,199 @@ class Session:
                            for s in ("far", "near") if i.offset_m <= self.pos_m + 30}
         self.others = [r for r in self.others if r is not self.route]
         await self.send(self._route_msg())
+        self.trip_event("reroute_yes", via=via)
         self.say("reroute_yes", P1, via=via or self.route.street_at(self.pos_m + 300) or "the new route")
         return via
 
-    # ------------------------------------------------------------ the companion
+    # ------------------------------------------------------------ the companion + Jam Sense
     def stuck(self) -> bool:
-        if self.jam is not None:
+        if self.jam_tracker.stuck or self.jam is not None:
             return True
         return bool(self.moved and self.slow_since and time.time() - self.slow_since > self._pace("STUCK_AFTER_S"))
 
-    def companion_tick(self) -> None:
+    def _may_talk(self) -> bool:
+        return not (self.arrived or self.detached or self.chattiness == "quiet" or time.time() < self.quiet_until
+                    or (not self.greeted and self.mode == "drive"))
+
+    async def jam_tick(self, now: float, dt: float) -> None:
+        """1 Hz: feed TomTom flow while slow, advance the jam state machine, react to transitions."""
+        tr = self.jam_tracker
+        if (self.mode == "drive" and self.pos and self.moved and self.speed_kmh < 20 and not self._flow_busy
+                and now - tr.flow_at > config.FLOW_POLL_S and config.TOMTOM_API_KEY):
+            self._flow_busy = True
+            asyncio.create_task(self._fetch_flow(self.pos))
+        ev = detect(self.route, self.alt, self.pos_m) if self.nav_active else None
+        change = tr.update(now, ev, self.moved)
+        if tr.stuck and self.trip:
+            self.trip["jam_s"] += dt
+            place = self._jam_place()
+            if place:
+                self.trip["jam_places"][place] += dt
+        if change == "stuck":
+            self.jam_open_due = True
+            self.jam_offers = 0
+            self.trip_event("jam_in", place=self._jam_place(), minutes=tr.minutes(), source=tr.source)
+        elif change == "restuck":
+            seg = self.paused_segment
+            if seg is not None and not seg.done and self._may_talk() and not self.pending:
+                self.ask(t("jam_restuck", self.lang, what=seg.pause_label()),
+                         {"type": "topic_choice", "options": ["resume_" + seg.id]}, P1, kind="companion")
+        elif change == "clearing":
+            self.jam_open_due = False
+            await self.jam_clearing()
+            self.trip_event("jam_out", minutes=round((now - tr.entered_at) / 60, 1))
+        elif change == "clear":
+            self.jam_opened_at, self.jam_offers = 0.0, 0
+        if self.jam_open_due and tr.stuck:
+            self.jam_open()
+
+    async def _fetch_flow(self, p: LatLng) -> None:
+        try:
+            f = await self.svc.flow.at(p)
+            self.jam_tracker.set_flow(time.time(), f)
+        finally:
+            self._flow_busy = False
+
+    def _jam_place(self) -> Optional[str]:
+        if not self.pos:
+            return None
+        ev = self.jam
+        if ev is not None and getattr(ev, "place", None):
+            near = self.svc.geocoder.nearest_locality(self.pos, within_m=1500)
+            return near or ev.place
+        return (self.svc.geocoder.nearest_locality(self.pos, within_m=1500)
+                or (self.route.street_at(self.pos_m) if self.route else None) or self.locality.get("road"))
+
+    def _usual_line(self) -> str:
+        """' That's about 6 minutes worse than your usual.' (needs 2+ past trips to this destination)."""
+        if not (self.nav_active and self.trip):
+            return ""
+        u = self.svc.journal.usual(self.user, self.mode, self.dest, exclude=self.trip["id"])
+        if not u:
+            return ""
+        if self.mode == "demo":
+            total = (self.trip.get("planned_s") or self.route.travel_s) / 60
+        else:
+            total = (time.time() - self.trip["started"] + self.route.remaining_s(self.pos_m)) / 60
+        d = round(total - u["minutes"])
+        self.trip["usual_min"] = u["minutes"]
+        if d >= 3:
+            return t("jam_usual_worse", self.lang, d=d)
+        if d <= -3:
+            return t("jam_usual_better", self.lang, d=-d)
+        return ""
+
+    def jam_open(self) -> None:
+        """The self-starter: the road turned red under us, so Geo starts the conversation."""
         now = time.time()
-        if (self.pending or self.director.talking or self.director.queued() or now < self.quiet_until
-                or not self.greeted or self.arrived or self.detached or self.chattiness == "quiet"):
+        if not self._may_talk():
+            return
+        if self.segment is not None and not self.segment.done:
+            self.jam_open_due = False  # already doing something together
+            return
+        p = self.pending
+        if p is not None:
+            if p.get("type") in ("reroute", "pick_place", "destination", "hazard_confirm", "late_msg",
+                                 "confirm_forget", "note", "report_kind"):
+                return  # let the driver answer that first
+            if now - p.get("asked", now) < 15:
+                return
+            self.pending = None  # a stale offer nobody answered: replace it
+        if self.director.talking or self.director.queued() or self.director.idle_for() < 1.5:
+            return
+        self.jam_open_due = False
+        tr = self.jam_tracker
+        place = self._jam_place()
+        near = t("jam_near", self.lang, place=place) if place else ""
+        heads_up = self.jam is not None and self.jam.key in self.announced and now - self.jam_said_at < 150
+        mins = tr.minutes()
+        if heads_up:
+            head = ""  # the traffic heads-up a moment ago already said where and how long
+        elif mins and tr.source in ("route", "flow"):
+            head = t("jam_open", self.lang, near=near, min=mins)
+        else:
+            head = t("jam_open_nomin", self.lang, near=near)
+        opts = plan(self, tr.clear_s or 300)
+        text = (head + self._usual_line() + t("jam_offer", self.lang, opts=options_phrase(opts, self.lang))).strip()
+        self.last_ask = self.jam_opened_at = now
+        self.declined_at = 0
+        self.ask(text, {"type": "topic_choice", "options": opts}, P1, kind="companion")
+
+    async def jam_clearing(self) -> None:
+        """Traffic is moving again: wrap up long segments, park them for the next jam, eyes on the road."""
+        self.director.drop(lambda i: i.priority >= P2 or i.kind in ("companion", "segment"))
+        cur = self.director.current
+        seg = self.segment if self.segment is not None and not self.segment.done else None
+        if seg is None and cur is not None and cur.kind == "segment" and len(cur.text) > 160 \
+                and self._last_story is not None:
+            seg = self._last_story
+            seg.done = False  # interrupted mid-story: offer the rest next time
+        if self.pending and self.pending.get("type") in ("topic_choice", "segment", "followup"):
+            self.pending = None
+        talking_long = cur is not None and cur.kind in ("segment", "companion")
+        if talking_long:
+            await self.director.interrupt()
+        if seg is not None:
+            self.paused_segment, self.segment = seg, None
+            self.say(t("jam_pause", self.lang, what=seg.pause_label()), P1, raw=True, kind="nav", ttl_s=15)
+        elif talking_long:
+            self.say("jam_clearing", P1, kind="nav", ttl_s=15)
+
+    def companion_tick(self) -> None:
+        """One gentle second offer later in the same jam (or right after the driver declined a reroute).
+        The first offer in a jam is the Jam Sense opener; an offer nobody answered is never repeated."""
+        now = time.time()
+        if (self.pending or self.director.talking or self.director.queued() or not self._may_talk()
+                or self.jam_open_due or (self.segment is not None and not self.segment.done)):
             return
         just_declined = 0 < now - self.declined_at < 120
-        if not (self.stuck() or just_declined):
+        in_jam = self.stuck() and self.jam_offers < 1
+        if not (in_jam or just_declined):
             return
+        gap = self._pace("JAM_REOFFER_S") if self.jam_opened_at else self._pace("COMPANION_ASK_GAP_S")
         if (self.director.idle_for() < self._pace("COMPANION_QUIET_S")
-                or now - self.last_ask < self._pace("COMPANION_ASK_GAP_S") * (0.5 if self.chattiness == "chatty" else 1)):
+                or now - self.last_ask < gap * (0.5 if self.chattiness == "chatty" else 1)):
             return
         self.last_ask = now
         self.declined_at = 0
-        scores = self.svc.prefs.scores(self.user)
-        opts = sorted(CHOICE_TOPICS, key=lambda o: -scores.get(o, 0))
+        self.jam_offers += 1 if in_jam else 0
+        tr = self.jam_tracker
+        opts = plan(self, tr.clear_s or 300)
         ev = detect(self.route, None, self.pos_m) if self.route else None
-        mins = round(ev.clear_s / 60) if ev else 0
-        key = "companion_ask" if mins >= 2 else "companion_ask_slow"
-        self.ask(t(key, self.lang, min=mins, opts=options_phrase(opts, self.lang)),
-                 {"type": "topic_choice", "options": opts}, P2)
+        mins = round(ev.clear_s / 60) if ev else tr.minutes()
+        if in_jam and self.jam_opened_at:
+            text = t("jam_reoffer", self.lang, opts=options_phrase(opts, self.lang))
+        else:
+            key = "companion_ask" if mins >= 2 else "companion_ask_slow"
+            text = t(key, self.lang, min=mins, opts=options_phrase(opts, self.lang))
+        self.ask(text, {"type": "topic_choice", "options": opts}, P2)
+
+    def companion_menu(self) -> None:
+        opts = plan(self, self.jam_tracker.clear_s or 300)
+        self.ask(t("jam_reoffer", self.lang, opts=options_phrase(opts, self.lang)).split(". ", 1)[-1],
+                 {"type": "topic_choice", "options": opts}, P1, kind="companion")
 
     async def offer(self, topic: str) -> None:
         self.last_ask = time.time()
+        if topic.startswith("resume"):
+            seg = self.paused_segment
+            self.paused_segment = None
+            if seg is None:
+                topic = topic.split("_", 1)[-1] if "_" in topic else "quiz"
+            else:
+                self.segment = None if seg.id == "story" else seg
+                await seg.resume()
+                return
         self.svc.prefs.bump(self.user, topic, 0.5, "chose")
-        if topic == "companies":
+        if topic in SEGMENTS:
+            if self.paused_segment is not None and self.paused_segment.id == topic:
+                self.paused_segment = None
+            seg = SEGMENTS[topic](self)
+            self.segment = None if topic == "story" else seg
+            if topic == "story":
+                self._last_story = seg
+            await seg.start()
+        elif topic == "companies":
             await self.company_next()
         elif topic == "food":
             await self.food_next()
@@ -747,8 +1043,12 @@ class Session:
         self.ask(t("nothing_found", self.lang), {"type": "topic_choice", "options": CHOICE_TOPICS})
 
     def _where(self, c: dict) -> str:
-        return (t("where_ahead", self.lang, dist=dist(c["ahead_m"], self.lang), side=w(c["side"], self.lang))
-                if c.get("ahead_m") else t("where_away", self.lang, dist=dist(c["distance_m"], self.lang)))
+        if c.get("ahead_m") and c.get("side"):
+            return t("where_ahead", self.lang, dist=dist(c["ahead_m"], self.lang), side=w(c["side"], self.lang))
+        d = c.get("distance_m")
+        if d is None and self.pos and c.get("lat") is not None:
+            d = haversine(self.pos, (c["lat"], c["lng"]))
+        return t("where_away", self.lang, dist=dist(d, self.lang)) if d is not None and d < 5000 else ""
 
     async def company_next(self) -> None:
         """A short list of companies along the way; the driver picks one to hear about."""
@@ -785,8 +1085,12 @@ class Session:
 
     async def company_detail(self, c: dict) -> None:
         self.said["companies"].add(c["name"])
-        await self.send({"type": "poi", "place": {"name": c["name"], "lat": c["lat"], "lng": c["lng"],
-                                                  "category": "company"}})
+        self.trip_event(RECOMMEND, type="company", name=c["name"], lat=c.get("lat"), lng=c.get("lng"))
+        if self.trip is not None and c["name"] not in self.trip["heard"]:
+            self.trip["heard"].append(c["name"])
+        if c.get("lat") is not None:
+            await self.send({"type": "poi", "place": {"name": c["name"], "lat": c["lat"], "lng": c["lng"],
+                                                      "category": "company"}})
         prof = await self.svc.companies.profile(c["name"], self.lang)
         where = self._where(c)
         text = await self.brain.company_brief(c, prof, where)
@@ -833,6 +1137,9 @@ class Session:
             self._nothing()
             return
         self.said["food"].add(best.name)
+        self.trip_event(RECOMMEND, type="food", category=c, name=best.name, lat=best.lat, lng=best.lng)
+        if self.trip is not None:
+            self.trip["recs"].append({"name": best.name, "lat": best.lat, "lng": best.lng, "type": "food"})
         await self.send({"type": "poi", "place": best.to_client()})
         place = {"name": best.name, "lat": best.lat, "lng": best.lng, "side": best.side}
         if best.ahead_m:
@@ -902,23 +1209,36 @@ class Session:
         if self.director.current and self.director.current.priority >= P1:
             await self.director.interrupt()
         self.director.drop(lambda i: i.priority >= P2)
+        intent = classify(text)
+        ptype = (self.pending or {}).get("type")
+        # a hazard or a note is said in passing, mid-anything: handle it and keep the open question
+        if ptype not in ("report_kind", "hazard_confirm", "note"):
+            if is_report(text):
+                self.report_hazard(hazard_kind(text))
+                return
+            if intent and intent.name in ("note", "forget_trips"):
+                await self.run_intent(intent, text)
+                return
+        seg = self.segment
         if self.pending and await self.resolve_pending(text):
             return
         self.pending = None
-        intent = classify(text)
         if intent and intent.name in FAST_INTENTS:
-            await self.run_intent(intent)
-            return
-        answer = await self.brain.ask(text)
-        if answer:
-            if answer.rstrip().endswith("?"):
-                self.ask(answer, {"type": "followup", "topic": "chat"}, P1, kind="answer")
-            else:
-                self.say(answer, P1, raw=True)
-        elif intent:
-            await self.run_intent(intent)
+            await self.run_intent(intent, text)
         else:
-            self.say("not_understood", P1)
+            answer = await self.brain.ask(text)
+            if answer:
+                if answer.rstrip().endswith("?"):
+                    self.ask(answer, {"type": "followup", "topic": "chat"}, P1, kind="answer")
+                else:
+                    self.say(answer, P1, raw=True)
+            elif intent:
+                await self.run_intent(intent, text)
+            else:
+                self.say("not_understood", P1)
+        # the driver asked something else mid-quiz: answer it, then go back to the question
+        if seg is not None and seg is self.segment and not seg.done and self.pending is None:
+            await seg.resume()
 
     async def resolve_pending(self, text: str) -> bool:
         """Interpret a reply to Geo's last question. Returns False if it wasn't an answer to it."""
@@ -927,6 +1247,70 @@ class Session:
         yn = yes_no(text)
         intent = classify(text)
         quiet = bool(intent and intent.name == "quiet")
+        if typ == "segment":
+            seg = self.segment
+            if seg is None or seg.id != p.get("seg"):
+                return False
+            self.pending = None
+            if await seg.reply(text):
+                return True
+            self.pending = p
+            return False
+        if typ == "hazard_confirm":
+            if yn is None:
+                return False
+            self.pending = None
+            self.confirm_hazard(p["id"], yn)
+            return True
+        if typ == "report_kind":
+            kind = hazard_kind(text)
+            self.pending = None
+            if kind:
+                self.report_hazard(kind)
+                return True
+            if yn is False or quiet:
+                self.say("ok", P1)
+                return True
+            return False
+        if typ == "note":
+            self.pending = None
+            if yn is False or quiet:
+                self.say("ok", P1)
+            else:
+                self.add_note(note_text(text) or text)
+            return True
+        if typ == "late_msg":
+            if yn is None:
+                return False
+            self.pending = None
+            if yn:
+                await self.send({"type": "share_draft", "text": p["text"], "title": "Running late"})
+                self.trip_event("late_msg", text=p["text"])
+                self.say("late_ready", P1)
+            else:
+                self.say("ok", P1)
+            return True
+        if typ == "confirm_forget":
+            if yn is None:
+                return False
+            self.pending = None
+            if yn:
+                self.svc.journal.delete(self.user)
+                self.trip = None
+                await self.send({"type": "trips_changed"})
+                self.say("forget_done", P1)
+            else:
+                self.say("ok", P1)
+            return True
+        if typ == "recall_company":
+            if yn is None and not wants_more(text):
+                return False
+            self.pending = None
+            if yn is False:
+                self.say("ok", P1)
+            else:
+                await self.company_detail({"name": p["name"], "lat": p.get("lat"), "lng": p.get("lng")})
+            return True
         if typ == "reroute":
             if yn is None:
                 return False
@@ -935,6 +1319,7 @@ class Session:
                 await self.accept_reroute(p.get("via"))
             else:
                 self.declined_at = time.time()
+                self.trip_event("reroute_no", via=p.get("via"))
                 self.say("reroute_no", P1)
             return True
         if typ == "pick_company":
@@ -1004,14 +1389,20 @@ class Session:
                 return True
             return False  # a whole sentence: let the brain work out where to go
         if typ == "topic_choice":
-            pick = choose(text)
+            opts = p.get("options") or CHOICE_TOPICS
+            idx = ordinal(text)
+            pick = opts[idx] if idx is not None and idx < len(opts) else choose(text)
+            if pick == "resume" or (pick and "resume_" + pick in opts):
+                pick = next((o for o in opts if o.startswith("resume_")), None) or pick
+            if pick == "resume":
+                pick = "quiz"
             if pick:
                 self.pending = None
                 await self.offer(pick)
                 return True
             if yn is True:
                 self.pending = None
-                await self.offer(p.get("options", CHOICE_TOPICS)[0])
+                await self.offer(opts[0])
                 return True
             if yn is False or quiet:
                 self.pending = None
@@ -1023,6 +1414,10 @@ class Session:
             topic = p.get("topic")
             if topic == "chat":
                 return False  # free conversation: the brain has the history
+            if has_any(_norm(text), SOMETHING_ELSE):
+                self.pending = None
+                self.companion_menu()
+                return True
             pick = choose(text)
             if pick and pick != topic and not wants_more(text):
                 self.pending = None
@@ -1053,6 +1448,7 @@ class Session:
                     self.svc.prefs.bump(self.user, "food", 0.5, "followup_yes")
                     if p.get("ahead"):
                         self.poi_target = p["place"]
+                        self.trip_event("accepted", type="food", name=p["place"]["name"])
                         self.say("poi_yes", P1)
                     else:
                         await self.food_next()
@@ -1062,12 +1458,19 @@ class Session:
                     self.pending = None
                     await self.news_next()
                     return True
+            elif topic in SEGMENTS:
+                if yn is True or wants_another(text) or wants_more(text) or pick == topic:
+                    self.pending = None
+                    await self.offer(topic)
+                    return True
             return False
         return False
 
-    async def run_intent(self, it: Intent) -> None:
+    async def run_intent(self, it: Intent, text: str = "") -> None:
         if it.name == "quiet":
             self.quiet_until = time.time() + 900
+            self.segment = None
+            self.jam_open_due = False
             await self.director.interrupt()
             self.say("quiet_ack", P1)
         elif it.name == "stop_nav":
@@ -1075,7 +1478,22 @@ class Session:
         elif it.name == "skip":
             await self.director.interrupt()
             self.pending = None
+            self.segment = None
             self.say("ok", P1, ttl_s=8)
+        elif it.name in ("quiz", "story", "phrase"):
+            await self.offer(it.name)
+        elif it.name == "note":
+            note = note_text(text)
+            if note and len(note) > 1:
+                self.add_note(note)
+            else:
+                self.ask(t("note_what", self.lang), {"type": "note"}, P1)
+        elif it.name == "recall":
+            await self.recall(text)
+        elif it.name in ("late", "deadline"):
+            await self.running_late(text, set_only=it.name == "deadline")
+        elif it.name == "forget_trips":
+            self.ask(t("forget_confirm", self.lang), {"type": "confirm_forget"}, P1)
         elif it.name == "save_place":
             await self.save_place(it.place or "home")
         elif it.name == "other_route":
@@ -1175,6 +1593,7 @@ class Session:
             self.say("nearby_none", P1, cat=w(cat, self.lang))
             return
         p = res[0]
+        self.trip_event(RECOMMEND, type="place", category=cat, name=p["name"], lat=p["lat"], lng=p["lng"])
         if p["ahead_on_route_m"]:
             self.poi_target = {"name": p["name"], "lat": p["lat"], "lng": p["lng"], "side": p["side"]}
             self.say("nearby_ahead", P1, cat=w(cat, self.lang), name=p["name"],
@@ -1212,3 +1631,336 @@ class Session:
         like_s = joiner.join(w(x, self.lang) for x in likes) if likes else w("local", self.lang)
         dis_s = t("profile_dislikes", self.lang, x=joiner.join(w(x, self.lang) for x in dislikes)) if dislikes else ""
         self.say("profile", P1, likes=like_s, dislikes=dis_s)
+
+    # ------------------------------------------------------------ Trip Journal
+    def start_trip(self) -> None:
+        if self.trip is not None or not self.pos:
+            return
+        origin = {"name": self.locality.get("locality") or self.svc.geocoder.nearest_locality(self.pos, within_m=3000)
+                  or "", "lat": self.pos[0], "lng": self.pos[1]}
+        if self.mode == "demo":
+            origin["name"] = self.saved.get("home", {}).get("name", origin["name"])
+        tid = self.svc.journal.start(self.user, self.mode, origin, self.dest)
+        self.trip = {"id": tid, "started": time.time(), "km": 0.0, "last": self.pos, "seq": 0, "jam_s": 0.0,
+                     "jam_places": Counter(), "heard": [], "recs": [], "notes": [], "quiz": None, "reports": 0,
+                     "alerts": 0, "last_move": time.time(), "origin": origin,
+                     "planned_s": self.route.travel_s if self.route else None}
+        self.svc.journal.path(tid, 0, self.pos, self.speed_kmh, False)
+
+    def trip_event(self, kind: str, **payload) -> None:
+        tr = self.trip
+        if tr is None:
+            return
+        try:
+            self.svc.journal.event(tr["id"], kind, self.pos, **payload)
+        except Exception:
+            log.exception("journal write failed")
+        if kind == "quiz":
+            tr["quiz"] = {"score": payload.get("score", 0), "total": payload.get("total", 0)}
+        elif kind == "report":
+            tr["reports"] += 1
+        elif kind == "alert":
+            tr["alerts"] += 1
+
+    def record_path(self) -> None:
+        tr = self.trip
+        if tr is None or not self.pos:
+            return
+        d = haversine(tr["last"], self.pos)
+        if self.speed_kmh > 3:
+            tr["last_move"] = time.time()
+        if d < 40:
+            return
+        if d < 2000:  # ignore GPS teleports
+            tr["km"] += d / 1000
+        tr["last"] = self.pos
+        tr["seq"] += 1
+        self.svc.journal.path(tr["id"], tr["seq"], self.pos, self.speed_kmh, self.jam_tracker.stuck)
+
+    async def trip_tick(self, now: float) -> None:
+        tr = self.trip
+        if tr is None or self.mode != "drive" or self.nav_active:
+            return
+        if now - tr["last_move"] > config.TRIP_IDLE_END_S:  # free drive: parked for a while = the trip is over
+            await self.finish_trip(arrived=False, speak=False)
+
+    def _demo_jam_minutes(self) -> float:
+        r = self.route
+        if not r:
+            return 0.0
+        return sum(sec.traverse_s for sec in r.sections if sec.speed_kmh < 12) / 60
+
+    async def finish_trip(self, arrived: bool, speak: bool) -> Optional[dict]:
+        tr, self.trip = self.trip, None
+        if tr is None:
+            return None
+        now = time.time()
+        demo = self.mode == "demo"
+        minutes = (tr.get("planned_s") or 0) / 60 if demo and arrived else (now - tr["started"]) / 60
+        if not arrived and (tr["km"] < 0.3 or minutes < 1.5 or demo):
+            self.svc.journal.discard(tr["id"])  # a few metres, or an abandoned demo: not a trip
+            return None
+        km = tr["km"] if not demo else (self.route.length_m / 1000 if self.route else tr["km"])
+        jam_min = self._demo_jam_minutes() if demo else tr["jam_s"] / 60
+        worst = tr["jam_places"].most_common(1)[0][0] if tr["jam_places"] else None
+        if demo and jam_min and not worst:
+            worst = "Silk Board"
+        dest = self.dest if arrived else None
+        usual = self.svc.journal.usual(self.user, self.mode, dest, exclude=tr["id"]) if dest else None
+        notes = list(tr["notes"])
+        recs = tr["recs"][-3:]
+        card = {"minutes": max(1, round(minutes)), "km": round(km, 1), "jam_minutes": round(jam_min),
+                "worst_jam": worst, "usual_minutes": round(usual["minutes"]) if usual else None,
+                "heard": tr["heard"][-3:], "suggested": recs, "notes": notes, "quiz": tr["quiz"],
+                "reports": tr["reports"], "alerts": tr["alerts"], "dest": (dest or {}).get("name"),
+                "origin": tr["origin"].get("name")}
+        spoken = self._recap_text(card)
+        if not demo and speak:
+            llm = await self.brain.recap({k: v for k, v in card.items() if k != "notes"})
+            if llm:
+                spoken = llm + (t("notes_readback", self.lang, notes="; ".join(notes)) if notes else "")
+        self.svc.journal.finish(tr["id"], ended=now, km=km, minutes=minutes, jam_minutes=jam_min, worst_jam=worst,
+                                arrived=arrived, recap_text=spoken, recap=card)
+        self.last_recap = {"id": tr["id"], "text": spoken, "card": card}
+        await self.send({"type": "trip_saved", "trip": self.last_recap})
+        if speak:
+            self.say(spoken + t("recap_saved", self.lang), P1, raw=True, kind="recap", ttl_s=60)
+        return self.last_recap
+
+    def _recap_text(self, c: dict) -> str:
+        lang = self.lang
+        jam = ""
+        if c["jam_minutes"] >= 2:
+            jam = (t("recap_jam", lang, jam=c["jam_minutes"], place=c["worst_jam"]) if c["worst_jam"]
+                   else t("recap_jam_any", lang, jam=c["jam_minutes"]))
+        usual = ""
+        if c["usual_minutes"]:
+            d = c["minutes"] - c["usual_minutes"]
+            usual = t("recap_slower", lang, d=d) if d >= 3 else t("recap_faster", lang, d=-d) if d <= -3 else ""
+        names = c["heard"] + [r["name"] for r in c["suggested"]]
+        heard = t("recap_heard", lang, names=w("and", lang).join(names[:3])) if names else ""
+        notes = t("notes_readback", lang, notes="; ".join(c["notes"])) if c["notes"] else ""
+        if c.get("quiz") and c["quiz"].get("total"):
+            heard += t("recap_quiz", lang, score=c["quiz"]["score"], n=c["quiz"]["total"])
+        return t("recap", lang, min=c["minutes"], jam=jam, usual=usual, heard=heard, notes=notes)
+
+    def city_names(self) -> list[str]:
+        """Names an article about where we are should mention (Wikipedia geotags can be wrong)."""
+        city = (self.locality or {}).get("city") or ""
+        names = [city] if city else []
+        if not city or city.lower() in ("bengaluru", "bangalore", "bengaluru urban", "bangalore urban"):
+            names += ["Bengaluru", "Bangalore"]
+        return names
+
+    def trip_summaries(self, n: int = 5) -> list[dict]:
+        out = []
+        for tr in self.svc.journal.trips(self.user, self.mode, n):
+            out.append({**tr, "when": _ago(tr["started"])})
+        return out
+
+    def add_note(self, note: str) -> None:
+        note = note.strip()
+        if not note:
+            return
+        if self.trip is None and self.pos:
+            self.start_trip()
+        if self.trip is not None:
+            self.trip["notes"].append(note)
+        self.trip_event("note", text=note)
+        self.say("note_saved", P1, note=note)
+
+    async def recall(self, text: str) -> None:
+        """'Where was that cafe you suggested yesterday?' / 'take me to the place you suggested'."""
+        words = [x for x in tokens(text) if x not in RECALL_STOP]
+        query = " ".join(RECALL_TYPES.get(x, x) for x in words)
+        recs = self.svc.journal.recommendations(self.user, 14, query) or self.svc.journal.recommendations(self.user, 14)
+        if self.mode == "drive":
+            recs = [r for r in recs if r.get("lat") is not None] or recs
+        if not recs:
+            self.say("recall_none", P1)
+            return
+        r = recs[0]
+        when = r["when"][:1].upper() + r["when"][1:] if self.lang == "en" else r["when"]
+        if r.get("type") == "company":
+            self.ask(t("recall_company", self.lang, when=when, name=r["name"]),
+                     {"type": "recall_company", "name": r["name"], "lat": r.get("lat"), "lng": r.get("lng")}, P1)
+            return
+        place = {"name": r["name"], "lat": r["lat"], "lng": r["lng"], "area": ""}
+        go = has_any(_norm(text), ["take me", "go", "navigate", "chalo", "le chalo", "ले चलो", "ಕರ್ಕೊಂಡು", "போலாம்"])
+        if go and r.get("lat") is not None:
+            await self.start_navigation(place=place)
+            return
+        onway = t("recall_onway", self.lang, dest=r["on_way_to"]) if r.get("on_way_to") else ""
+        self.ask(t("recall_place", self.lang, when=when, name=r["name"], onway=onway),
+                 {"type": "pick_place", "options": [place]}, P1)
+
+    # ------------------------------------------------------------ running late
+    def _eta(self) -> Optional[datetime]:
+        if not self.nav_active:
+            return None
+        return datetime.now() + timedelta(seconds=self.route.remaining_s(self.pos_m))
+
+    async def running_late(self, text: str, set_only: bool = False) -> None:
+        d = deadline_from(text)
+        if d:
+            self.deadline, self.late_warned = d, False
+        eta = self._eta()
+        if set_only and d:
+            self.say("deadline_set", P1, time=spoken_time(d.strftime("%H:%M"), self.lang))
+            if eta and (eta - d).total_seconds() > 180:
+                self.late_tick(force=True)
+            return
+        if eta is None:
+            self.ask(t("no_dest", self.lang), {"type": "destination"})
+            return
+        eta_s = spoken_time(eta.strftime("%H:%M"), self.lang)
+        if self.deadline:
+            late = round((eta - self.deadline).total_seconds() / 60)
+            if late <= 1:
+                self.say("late_fine", P1, eta=eta_s)
+                return
+            self._ask_late(eta, late)
+            return
+        msg = t("late_msg_eta", self.lang, eta=eta.strftime("%H:%M"))
+        await self.send({"type": "share_draft", "text": msg, "title": "Running late"})
+        self.trip_event("late_msg", text=msg)
+        self.say("late_ready", P1)
+
+    def _ask_late(self, eta: datetime, late: int) -> None:
+        self.late_warned = True
+        msg = t("late_msg", self.lang, late=late, eta=eta.strftime("%H:%M"))
+        self.ask(t("late_ask", self.lang, eta=spoken_time(eta.strftime("%H:%M"), self.lang), late=late),
+                 {"type": "late_msg", "text": msg}, P1, kind="late")
+
+    def late_tick(self, force: bool = False) -> None:
+        if not self.deadline or self.late_warned or not self.nav_active:
+            return
+        if not force and (self.pending or self.director.talking or self.director.queued()):
+            return
+        eta = self._eta()
+        late = round((eta - self.deadline).total_seconds() / 60)
+        if late >= 3:
+            self._ask_late(eta, late)
+
+    # ------------------------------------------------------------ Road Watch
+    def _rw_items(self) -> tuple[list, list]:
+        """Cameras and live hazard reports within ~3 km (refreshed every 20 s)."""
+        now = time.time()
+        if self.pos and (now - self._rw_near[0] > 20 or not self._rw_near[0]):
+            if self.mode == "demo":
+                cams, reps = self.demo_rw["cameras"], [r for r in self.demo_rw["reports"] if r["expires"] > now]
+            else:
+                cams = self.svc.roadwatch.cameras_near(self.pos)
+                reps = self.svc.roadwatch.reports_near(self.pos)
+            self._rw_near = (now, cams, reps)
+        return self._rw_near[1], self._rw_near[2]
+
+    async def _send_roadwatch(self, force: bool = False) -> None:
+        if not self.pos:
+            return
+        self._rw_near = (0.0, [], [])
+        cams, reps = self._rw_items()
+        sig = (tuple(c["id"] for c in cams), tuple((r["id"], r["expires"] > time.time()) for r in reps))
+        if not force and sig == self._rw_sent:
+            return
+        self._rw_sent = sig
+        await self.send({"type": "roadwatch",
+                         "cameras": [{k: c.get(k) for k in ("id", "lat", "lng", "kind", "limit")} for c in cams],
+                         "hazards": [{k: r.get(k) for k in ("id", "kind", "lat", "lng", "yes")} for r in reps]})
+
+    def check_roadwatch(self) -> None:
+        if not self.pos:
+            return
+        now = time.time()
+        route = self.route if self.nav_active else None
+        # speed limit: the route's own limits, else the OSM road we're on
+        limit = route.limit_at(self.pos_m) if route and route.limits else None
+        if limit is None and self.mode == "drive" and self.speed_kmh > 5:
+            limit = self.svc.roadwatch.limit_at(self.pos, self.heading if self.speed_kmh > 8 else None)
+        if limit != self.speed_limit and (limit is not None or self.speed_kmh > 5):
+            self.speed_limit = limit
+            asyncio.create_task(self.send({"type": "limit", "kmh": limit}))
+        if limit and self.speed_kmh > limit * config.SPEED_TOLERANCE:
+            self._over_since = self._over_since or now
+            stretch = (limit, round(self.pos_m / 800) if route else (round(self.pos[0] * 120), round(self.pos[1] * 120)))
+            if now - self._over_since > 5 and stretch not in self._limit_said:
+                self._limit_said.add(stretch)
+                self.trip_event("alert", type="speed", limit=limit, speed=round(self.speed_kmh))
+                self.say("speed_over", P0, kind="alert", limit=limit, ttl_s=8)
+        else:
+            self._over_since = None
+        heading = self.heading if self.speed_kmh > 3 or route else None
+        cams, reps = self._rw_items()
+        horizon = 500 if self.speed_kmh > 40 else 350
+        for c in cams:
+            key = "cam:" + str(c["id"])
+            if key in self._rw_said:
+                continue
+            ahead = self.svc.roadwatch.ahead_of(c, self.pos, heading, route, self.pos_m, horizon)
+            if ahead is None or ahead < 60:
+                continue
+            self._rw_said.add(key)
+            d = dist(ahead, self.lang)
+            if c.get("kind") == "red_light":
+                text = t("camera_red", self.lang, d=d, dist=d)
+            else:
+                lim = c.get("limit") or limit
+                text = t("camera_ahead", self.lang, dist=d, limit=t("camera_limit", self.lang, limit=lim) if lim else "")
+                if lim and self.speed_kmh > lim:
+                    text = text.rstrip(".।") + t("camera_speed", self.lang, speed=kmh(self.speed_kmh, self.lang)) + "."
+            self.trip_event("alert", type="camera", id=str(c["id"]))
+            self.say(text, P0, kind="alert", raw=True, ttl_s=10)
+        for r in reps:
+            key = "hz:" + str(r["id"])
+            if r.get("user") == self.user:
+                continue  # your own report: no need to warn or ask you
+            d_now = haversine(self.pos, (r["lat"], r["lng"]))
+            if key not in self._rw_said:
+                ahead = self.svc.roadwatch.ahead_of(r, self.pos, heading, route, self.pos_m, 600)
+                if ahead is not None and ahead > 80:
+                    self._rw_said.add(key)
+                    self._rw_watch[key] = {"id": r["id"], "kind": r["kind"], "min": d_now, "asked": False}
+                    self.say(t("hazard_ahead", self.lang, hazard=w("hz_" + r["kind"], self.lang),
+                               dist=dist(ahead, self.lang)), P0, kind="alert", raw=True, ttl_s=10)
+                continue
+            watch = self._rw_watch.get(key)
+            if not watch or watch["asked"]:
+                continue
+            watch["min"] = min(watch["min"], d_now)
+            if watch["min"] < 120 and d_now > watch["min"] + 60:  # we've passed it: was it still there?
+                watch["asked"] = True
+                self.ask(t("hazard_still", self.lang, hazard=w("hzb_" + r["kind"], self.lang)),
+                         {"type": "hazard_confirm", "id": r["id"], "kind": r["kind"]}, P1, kind="alert", ttl_s=40)
+
+    def report_hazard(self, kind: Optional[str], speak: bool = True) -> Optional[dict]:
+        if not kind:
+            self.ask(t("report_what", self.lang), {"type": "report_kind"}, P1)
+            return None
+        if not self.pos:
+            self.say("offline", P1)
+            return None
+        if self.mode == "demo":
+            r = {"id": f"demo-{int(time.time() * 1000)}", "kind": kind, "lat": self.pos[0], "lng": self.pos[1],
+                 "heading": self.heading, "ts": time.time(), "user": self.user, "yes": 0, "no": 0,
+                 "expires": time.time() + 3600}
+            self.demo_rw["reports"].append(r)
+        else:
+            r = self.svc.roadwatch.report(self.user, kind, self.pos, self.heading if self.speed_kmh > 3 else None)
+        self.trip_event("report", hazard=kind)
+        asyncio.create_task(self._send_roadwatch(force=True))
+        if speak:
+            self.say("report_saved", P1, hazard=w("hz_" + kind, self.lang))
+        return r
+
+    def confirm_hazard(self, rid, still_there: bool) -> None:
+        if self.mode == "demo":
+            for r in self.demo_rw["reports"]:
+                if r["id"] == rid:
+                    r["yes" if still_there else "no"] += 1
+                    if not still_there:
+                        r["expires"] = time.time()
+        else:
+            self.svc.roadwatch.confirm(int(rid), still_there)
+        self.trip_event("hazard_confirm", id=str(rid), still_there=still_there)
+        asyncio.create_task(self._send_roadwatch(force=True))
+        self.say("hazard_yes" if still_there else "hazard_no", P1)
