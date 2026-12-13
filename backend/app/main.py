@@ -76,6 +76,34 @@ async def reverse(lat: float, lng: float):
     return {"name": loc.get("road") or loc.get("locality") or "Pinned place", "area": loc.get("locality") or ""}
 
 
+def _trip_card(tr: dict) -> dict:
+    keep = ("id", "mode", "started", "ended", "origin_name", "dest_name", "dest_lat", "dest_lng", "arrived", "km",
+            "minutes", "jam_minutes", "worst_jam", "recap_text", "recap")
+    return {k: tr.get(k) for k in keep}
+
+
+@app.get("/api/trips")
+async def trips(user: str, mode: str | None = None, limit: int = 30):
+    """The Trips screen: past drives, newest first (only ever the asking user's own)."""
+    rows = svc.journal.trips(user[:64], mode if mode in ("drive", "demo") else None, min(max(limit, 1), 100))
+    return {"trips": [_trip_card(r) for r in rows]}
+
+
+@app.get("/api/trips/{trip_id}")
+async def trip(trip_id: int, user: str):
+    tr = svc.journal.trip(user[:64], trip_id)
+    if not tr:
+        raise HTTPException(404)
+    return {**_trip_card(tr), "path": tr["path"], "events": tr["events"]}
+
+
+@app.delete("/api/trips/{trip_id}")
+async def delete_trip(trip_id: int, user: str):
+    if not svc.journal.delete(user[:64], trip_id):
+        raise HTTPException(404)
+    return {"ok": True}
+
+
 SESSIONS: dict[str, Session] = {}
 RESUME_S = 180  # a dropped phone can reconnect within 3 minutes and keep its route + conversation
 

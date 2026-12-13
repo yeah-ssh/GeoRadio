@@ -22,7 +22,7 @@ class Prefs:
         self.path = path or config.DB_PATH
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
-        self.db = sqlite3.connect(self.path, check_same_thread=False)
+        self.db = sqlite3.connect(self.path, check_same_thread=False, timeout=2)
         self.db.executescript("""
             CREATE TABLE IF NOT EXISTS affinity(user TEXT, topic TEXT, score REAL, PRIMARY KEY(user, topic));
             CREATE TABLE IF NOT EXISTS facts(user TEXT, k TEXT, v TEXT, PRIMARY KEY(user, k));

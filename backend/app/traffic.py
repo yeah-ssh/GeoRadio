@@ -59,6 +59,13 @@ class Route:
     streets: list[tuple[float, str]]  # (offset_m where this street starts, name)
     label: str = "main"
     instructions: list[Instruction] = field(default_factory=list)
+    limits: list[tuple[float, float, int]] = field(default_factory=list)  # (start_m, end_m, km/h)
+
+    def limit_at(self, pos_m: float) -> Optional[int]:
+        for a, b, v in self.limits:
+            if a <= pos_m < b:
+                return v
+        return None
 
     @property
     def free_mps(self) -> float:
@@ -137,8 +144,13 @@ def parse_tomtom(r: dict, label: str = "main") -> Route:
             points.append((p["latitude"], p["longitude"]))
     cum = cumulative(points)
     summ = r.get("summary", {})
-    sections = []
+    sections, limits = [], []
     for s in r.get("sections", []):
+        if s.get("sectionType") == "SPEED_LIMIT" and s.get("maxSpeedLimitInKmh"):
+            a, b = s.get("startPointIndex", 0), s.get("endPointIndex", 0)
+            if 0 <= a < b < len(cum):
+                limits.append((cum[a], cum[b], int(s["maxSpeedLimitInKmh"])))
+            continue
         if s.get("sectionType") != "TRAFFIC":
             continue
         a, b = s.get("startPointIndex", 0), s.get("endPointIndex", 0)
@@ -164,7 +176,7 @@ def parse_tomtom(r: dict, label: str = "main") -> Route:
     return Route(points, cum, length,
                  float(summ.get("travelTimeInSeconds", 0)),
                  float(summ.get("noTrafficTravelTimeInSeconds", summ.get("travelTimeInSeconds", 0))),
-                 _merge(sections), streets, label, instructions)
+                 _merge(sections), streets, label, instructions, sorted(limits))
 
 
 def _merge(sections: list[Section], gap_m: float = 150) -> list[Section]:
@@ -241,7 +253,7 @@ class DemoProvider:
         self.data = json.loads((config.DATA / "demo" / "routes.json").read_text())
 
     @staticmethod
-    def _as_tomtom(r: dict, free_kmh: float, jams: list[tuple[float, float, float]]) -> dict:
+    def _as_tomtom(r: dict, free_kmh: float, jams: list[tuple[float, float, float]], limit_kmh: int = 0) -> dict:
         pts = [tuple(p) for p in r["coords"]]
         cum = cumulative(pts)
         idx = lambda m: min(range(len(cum)), key=lambda i: abs(cum[i] - m))
@@ -257,6 +269,9 @@ class DemoProvider:
                              "simpleCategory": "JAM" if kmh < 8 else "OTHER",
                              "effectiveSpeedInKmh": kmh,
                              "delayInSeconds": round(t - length / (free_kmh / 3.6))})
+        if limit_kmh:
+            sections.append({"sectionType": "SPEED_LIMIT", "startPointIndex": 0, "endPointIndex": len(pts) - 1,
+                             "maxSpeedLimitInKmh": limit_kmh})
         free_t = (cum[-1] - jam_len) / (free_kmh / 3.6)
         travel += free_t
         instructions, off = [], 0.0
@@ -267,7 +282,7 @@ class DemoProvider:
         return {
             "summary": {"lengthInMeters": round(cum[-1]), "travelTimeInSeconds": round(travel),
                         "noTrafficTravelTimeInSeconds": round(cum[-1] / (free_kmh / 3.6)),
-                        "trafficDelayInSeconds": sum(s["delayInSeconds"] for s in sections)},
+                        "trafficDelayInSeconds": sum(s.get("delayInSeconds", 0) for s in sections)},
             "legs": [{"points": [{"latitude": p[0], "longitude": p[1]} for p in pts]}],
             "sections": sections,
             "guidance": {"instructions": instructions},
@@ -277,9 +292,9 @@ class DemoProvider:
         main_pts = [tuple(p) for p in self.data["main"]["coords"]]
         sb, _, _ = project(self.SILK_BOARD, main_pts, cumulative(main_pts))
         # 600 m crawl at ~3 km/h ending just past the junction -> "about 12 minutes to clear"
-        main = parse_tomtom(self._as_tomtom(self.data["main"], 22, [(sb - 500, sb + 100, 3.0)]), "main")
+        main = parse_tomtom(self._as_tomtom(self.data["main"], 22, [(sb - 500, sb + 100, 3.0)], 40), "main")
         alt_len = self.data["alt"]["distance"]
-        alt = parse_tomtom(self._as_tomtom(self.data["alt"], 30, [(alt_len * 0.45, alt_len * 0.45 + 400, 6.0)]), "alt")
+        alt = parse_tomtom(self._as_tomtom(self.data["alt"], 30, [(alt_len * 0.45, alt_len * 0.45 + 400, 6.0)], 40), "alt")
         return main, alt
 
     async def routes(self, origin: LatLng, dest: LatLng, rerouted: bool = False) -> tuple[Route, Optional[Route]]:
@@ -302,7 +317,7 @@ class TomTomProvider:
         key = (round(origin[0], 4), round(origin[1], 4), round(dest[0], 4), round(dest[1], 4), int(time.time() // 30))
         if key in self._cache:
             return self._cache[key]
-        params = {"key": config.TOMTOM_API_KEY, "traffic": "true", "sectionType": "traffic",
+        params = {"key": config.TOMTOM_API_KEY, "traffic": "true", "sectionType": ["traffic", "speedLimit"],
                   "maxAlternatives": "2", "travelMode": config.TOMTOM_TRAVEL_MODE,
                   "instructionsType": "tagged", "language": "en-GB", "routeType": "fastest",
                   "computeTravelTimeFor": "all"}

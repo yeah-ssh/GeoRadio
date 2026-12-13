@@ -40,6 +40,22 @@ DEMO_COMPANION_QUIET_S = float(os.getenv("DEMO_COMPANION_QUIET_S", "8"))
 DEMO_COMPANION_ASK_GAP_S = float(os.getenv("DEMO_COMPANION_ASK_GAP_S", "35"))
 DEMO_STUCK_AFTER_S = float(os.getenv("DEMO_STUCK_AFTER_S", "4"))
 
+# Jam Sense: when the road turns red under you, Geo opens a conversation by itself.
+JAM_OPEN_AFTER_S = float(os.getenv("JAM_OPEN_AFTER_S", "12"))    # crawling this long inside a known jam -> open
+JAM_FLOW_RATIO = float(os.getenv("JAM_FLOW_RATIO", "0.45"))      # TomTom current/free-flow speed below this = red
+JAM_CLEAR_KMH = float(os.getenv("JAM_CLEAR_KMH", "20"))          # moving faster than this ...
+JAM_CLEAR_AFTER_S = float(os.getenv("JAM_CLEAR_AFTER_S", "15"))  # ... for this long = the jam is clearing
+JAM_REOFFER_S = float(os.getenv("JAM_REOFFER_S", "180"))         # gentle second offer within the same jam
+FLOW_POLL_S = float(os.getenv("FLOW_POLL_S", "45"))              # TomTom flow check while slow (free quota aware)
+TRIP_IDLE_END_S = float(os.getenv("TRIP_IDLE_END_S", "300"))     # free drive: parked this long ends the trip
+DEMO_JAM_OPEN_AFTER_S = float(os.getenv("DEMO_JAM_OPEN_AFTER_S", "3"))
+DEMO_JAM_CLEAR_AFTER_S = float(os.getenv("DEMO_JAM_CLEAR_AFTER_S", "3"))
+DEMO_JAM_REOFFER_S = float(os.getenv("DEMO_JAM_REOFFER_S", "40"))
+DEMO_STUCK_SPEED_KMH = STUCK_SPEED_KMH
+
+# Road Watch: speed limits, enforcement cameras and driver-reported hazards
+SPEED_TOLERANCE = float(os.getenv("SPEED_TOLERANCE", "1.1"))     # over the limit by more than 10% -> one reminder
+
 USER_AGENT = "GeoRadio-hackathon/0.2"
 DB_PATH = Path(os.getenv("DB_PATH", str(DATA / "georadio.db")))
 
